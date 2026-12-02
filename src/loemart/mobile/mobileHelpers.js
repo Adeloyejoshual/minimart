@@ -1,14 +1,10 @@
 /**
  * src/loemart/mobile/mobileHelpers.js
- * Master utility suite for Loemart Mobile Frontend
- *
- * Brand Identity: Loemart Orange (#ff6000)
- * Aligned with Backend Route: GET /api/products & GET /api/products/:idOrSlug
+ * Shared helpers for the Loemart mobile storefront (brand orange #ff6000).
+ * Backend: GET /api/products, GET /api/products/:idOrSlug
  */
 
-/* ═══════════════════════════════════════════════════════════════
-   CONSTANTS & CONFIG
-═══════════════════════════════════════════════════════════════ */
+/* ───────────── constants ───────────── */
 export const API = `${import.meta.env.VITE_API_BASE_URL || ""}/api`;
 export const DEFAULT_LIMIT = 30;
 
@@ -16,13 +12,6 @@ export const CART_KEY = "mm_cart";
 export const WISH_KEY = "loemart-wishlist";
 export const RECENT_KEY = "lm-recently-viewed";
 export const SEARCH_HISTORY_KEY = "lm-search-history";
-
-// Flip to true in dev to see detailed logs
-const DEBUG = false;
-
-const log = (...args) => {
-  if (DEBUG) console.log("[mobileHelpers]", ...args);
-};
 
 export const TRENDING_SEARCHES = [
   "iPhone 15 Pro",
@@ -37,365 +26,256 @@ export const TRENDING_SEARCHES = [
   "Generator",
 ];
 
-/* ═══════════════════════════════════════════════════════════════
-   NUMBER & PRICE PARSERS
-═══════════════════════════════════════════════════════════════ */
+const PLACEHOLDER = "/placeholder.png";
+const DEBUG = false;
+const log = (...a) => DEBUG && console.log("[mobileHelpers]", ...a);
 
-export function parseNum(val) {
-  if (val === null || val === undefined || val === "") return 0;
-  if (typeof val === "number") return Number.isFinite(val) ? val : 0;
+// remembered after the first successful product request
+let productsEndpoint = null;
 
-  const cleaned = String(val).replace(/,/g, "").trim();
-  const parsed = parseFloat(cleaned);
-  return Number.isFinite(parsed) ? parsed : 0;
+/* ───────────── small utilities ───────────── */
+const isOn = (v) => v === true || v === 1 || v === "1" || v === "true";
+const firstDefined = (...vals) => vals.find((v) => v !== undefined && v !== null);
+const firstText = (...vals) =>
+  vals.find((v) => typeof v === "string" && v.trim()) || null;
+
+const readJson = (key, fallback) => {
+  try {
+    const raw = localStorage.getItem(key);
+    return raw ? JSON.parse(raw) : fallback;
+  } catch {
+    return fallback;
+  }
+};
+const writeJson = (key, value) => {
+  try {
+    localStorage.setItem(key, JSON.stringify(value));
+  } catch {
+    /* storage full or blocked */
+  }
+};
+
+export function normalize(str = "") {
+  return String(str ?? "").replace(/\s+/g, " ").trim();
 }
 
-export function formatPrice(amount, includeDecimals = false) {
-  const num = parseNum(amount);
-  return `₦${num.toLocaleString("en-NG", {
-    minimumFractionDigits: includeDecimals ? 2 : 0,
-    maximumFractionDigits: includeDecimals ? 2 : 0,
+export function haptic(ms = 10) {
+  try {
+    window?.navigator?.vibrate?.(ms);
+  } catch {
+    /* unsupported */
+  }
+}
+
+/* ───────────── numbers & prices ───────────── */
+export function parseNum(val) {
+  if (typeof val === "number") return Number.isFinite(val) ? val : 0;
+  if (val == null || val === "") return 0;
+  const n = parseFloat(String(val).replace(/,/g, "").trim());
+  return Number.isFinite(n) ? n : 0;
+}
+
+export function formatPrice(amount, decimals = false) {
+  const digits = decimals ? 2 : 0;
+  return `₦${parseNum(amount).toLocaleString("en-NG", {
+    minimumFractionDigits: digits,
+    maximumFractionDigits: digits,
   })}`;
 }
 
 export function calcDiscountPct(price, oldPrice) {
   const p = parseNum(price);
-  const op = parseNum(oldPrice);
-  if (!op || op <= p) return 0;
-  return Math.round(((op - p) / op) * 100);
+  const old = parseNum(oldPrice);
+  return old > p && old > 0 ? Math.round(((old - p) / old) * 100) : 0;
 }
 
-/* ═══════════════════════════════════════════════════════════════
-   IMAGE PARSERS (Handles CockroachDB & JSON string variants)
-═══════════════════════════════════════════════════════════════ */
+/* ───────────── images ───────────── */
+const imgUrl = (img) =>
+  typeof img === "string"
+    ? img
+    : img?.url || img?.image_url || img?.src || img?.path || null;
 
-export function primaryImg(imagesInput, productFallback = null) {
-  let images = imagesInput;
-
-  if (typeof images === "string") {
-    try {
-      images = JSON.parse(images);
-    } catch {
-      if (images.startsWith("http") || images.startsWith("/")) return images;
-      images = [];
-    }
+function parseImages(input) {
+  if (typeof input !== "string") return input;
+  try {
+    return JSON.parse(input);
+  } catch {
+    return input.startsWith("http") || input.startsWith("/") ? [input] : [];
   }
+}
 
-  if (!Array.isArray(images) || images.length === 0) {
-    if (productFallback) {
-      if (productFallback.image_url) return productFallback.image_url;
-      if (productFallback.image) return productFallback.image;
-      if (productFallback.primary_image) return productFallback.primary_image;
-    }
-    return "/placeholder.png";
+export function primaryImg(input, product = null) {
+  const list = parseImages(input);
+
+  if (Array.isArray(list) && list.length) {
+    const main = list.find((i) => i?.is_primary === true) || list[0];
+    return imgUrl(main) || PLACEHOLDER;
   }
-
-  const primary = images.find((img) => img?.is_primary === true) || images[0];
-
-  if (!primary) return "/placeholder.png";
-  if (typeof primary === "string") return primary;
-
   return (
-    primary.url ||
-    primary.image_url ||
-    primary.src ||
-    primary.path ||
-    "/placeholder.png"
+    product?.image_url || product?.image || product?.primary_image || PLACEHOLDER
   );
 }
 
-export function allImages(imagesInput) {
-  let images = imagesInput;
-  if (typeof images === "string") {
-    try {
-      images = JSON.parse(images);
-    } catch {
-      images = [images];
-    }
-  }
-  if (!Array.isArray(images)) return [];
-
-  return images
-    .map((img) => {
-      if (typeof img === "string") return img;
-      return img?.url || img?.image_url || img?.src || null;
-    })
-    .filter(Boolean);
+export function allImages(input) {
+  const list = parseImages(input);
+  return Array.isArray(list) ? list.map(imgUrl).filter(Boolean) : [];
 }
 
-/* ═══════════════════════════════════════════════════════════════
-   PRODUCT ROUTE RESOLVER
-═══════════════════════════════════════════════════════════════ */
-
+/* ───────────── routing ───────────── */
 export function getProductPath(item) {
-  if (!item) return "/shop";
-  const target = item.slug || item.id || item.product_id;
+  const target = item?.slug || item?.id || item?.product_id;
   return target ? `/shop/${target}` : "/shop";
 }
 
-/* ═══════════════════════════════════════════════════════════════
-   CATALOG MIXERS & UTILITY HELPERS
-═══════════════════════════════════════════════════════════════ */
-
+/* ───────────── shuffling ───────────── */
 export function mixProducts(items) {
   if (!Array.isArray(items)) return [];
-  const list = [...items];
-  for (let i = list.length - 1; i > 0; i--) {
+  const out = [...items];
+  for (let i = out.length - 1; i > 0; i--) {
     const j = Math.floor(Math.random() * (i + 1));
-    [list[i], list[j]] = [list[j], list[i]];
+    [out[i], out[j]] = [out[j], out[i]];
   }
-  return list;
+  return out;
 }
 
+/** Round-robin across categories so similar items are not adjacent. */
 export function mixProductsByCategory(items) {
-  if (!Array.isArray(items) || items.length === 0) return [];
-  if (items.length <= 2) return mixProducts(items);
+  if (!Array.isArray(items) || items.length <= 2) return mixProducts(items);
 
-  const groups = {};
+  const groups = new Map();
   for (const item of items) {
-    const cat = normalize(item.category || item.category_name || "");
-    const key = cat || "__uncategorized__";
-    if (!groups[key]) groups[key] = [];
-    groups[key].push(item);
+    const key = normalize(item.category || item.category_name) || "__none__";
+    if (!groups.has(key)) groups.set(key, []);
+    groups.get(key).push(item);
   }
+  if (groups.size <= 1) return mixProducts(items);
 
-  const catKeys = Object.keys(groups);
-  if (catKeys.length <= 1) return mixProducts(items);
+  const queues = [...groups.values()]
+    .map(mixProducts)
+    .sort((a, b) => a.length - b.length);
 
-  for (const key of catKeys) {
-    groups[key] = mixProducts(groups[key]);
+  const out = [];
+  while (queues.some((q) => q.length)) {
+    for (const q of queues) if (q.length) out.push(q.shift());
   }
-
-  catKeys.sort((a, b) => groups[a].length - groups[b].length);
-
-  const result = [];
-  const indices = {};
-  for (const key of catKeys) indices[key] = 0;
-
-  let remaining = items.length;
-  while (remaining > 0) {
-    let progressed = false;
-    for (const key of catKeys) {
-      if (indices[key] < groups[key].length) {
-        result.push(groups[key][indices[key]]);
-        indices[key]++;
-        remaining--;
-        progressed = true;
-      }
-    }
-    if (!progressed) break;
-  }
-
-  return result;
+  return out;
 }
 
-export function normalize(str = "") {
-  return String(str || "").replace(/\s+/g, " ").trim();
-}
-
-export function haptic(ms = 10) {
-  try {
-    if (typeof window !== "undefined" && window.navigator?.vibrate) {
-      window.navigator.vibrate(ms);
-    }
-  } catch {}
-}
-
-/* ═══════════════════════════════════════════════════════════════
-   SEARCH & RECENT STORAGE
-═══════════════════════════════════════════════════════════════ */
-
-export function getSearchHistory() {
-  try {
-    const raw = localStorage.getItem(SEARCH_HISTORY_KEY);
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
-}
+/* ───────────── search history & recently viewed ───────────── */
+export const getSearchHistory = () => readJson(SEARCH_HISTORY_KEY, []);
 
 export function addToSearchHistory(term) {
   const clean = normalize(term);
   if (!clean) return;
-  try {
-    const current = getSearchHistory().filter(
-      (s) => s.toLowerCase() !== clean.toLowerCase()
-    );
-    current.unshift(clean);
-    localStorage.setItem(
-      SEARCH_HISTORY_KEY,
-      JSON.stringify(current.slice(0, 10))
-    );
-  } catch {}
+  const rest = getSearchHistory().filter(
+    (s) => s.toLowerCase() !== clean.toLowerCase()
+  );
+  writeJson(SEARCH_HISTORY_KEY, [clean, ...rest].slice(0, 10));
 }
 
 export function clearSearchHistory() {
   try {
     localStorage.removeItem(SEARCH_HISTORY_KEY);
-  } catch {}
-}
-
-export function getRecentlyViewed() {
-  try {
-    const raw = localStorage.getItem(RECENT_KEY);
-    return raw ? JSON.parse(raw) : [];
   } catch {
-    return [];
+    /* ignore */
   }
 }
+
+export const getRecentlyViewed = () => readJson(RECENT_KEY, []);
 
 export function addToRecentlyViewed(product) {
-  if (!product || (!product.id && !product.product_id)) return;
-  const id = String(product.id || product.product_id);
+  const rawId = product?.id ?? product?.product_id;
+  if (rawId == null) return;
+  const id = String(rawId);
 
-  try {
-    const current = getRecentlyViewed().filter((p) => String(p.id) !== id);
-    current.unshift({
-      id,
-      name: product.name || product.title || "Product",
-      price: parseNum(product.price || product.selling_price),
-      image: primaryImg(product.images || product.image_url, product),
-      slug: product.slug || id,
-      viewedAt: Date.now(),
-    });
-    localStorage.setItem(RECENT_KEY, JSON.stringify(current.slice(0, 12)));
-  } catch {}
+  const entry = {
+    id,
+    name: product.name || product.title || "Product",
+    price: parseNum(product.price ?? product.selling_price),
+    image: primaryImg(product.images || product.image_url, product),
+    slug: product.slug || id,
+    viewedAt: Date.now(),
+  };
+  const rest = getRecentlyViewed().filter((p) => String(p.id) !== id);
+  writeJson(RECENT_KEY, [entry, ...rest].slice(0, 12));
 }
 
-/* ═══════════════════════════════════════════════════════════════
-   WISHLIST STORAGE
-═══════════════════════════════════════════════════════════════ */
+/* ───────────── wishlist ───────────── */
+export const getWishlist = () => readJson(WISH_KEY, []);
 
-export function getWishlist() {
-  try {
-    const raw = localStorage.getItem(WISH_KEY);
-    return raw ? JSON.parse(raw) : [];
-  } catch {
-    return [];
-  }
-}
-
+/** Returns true when the product is now wishlisted. */
 export function toggleWishlistStorage(productId) {
+  if (productId == null || productId === "") return false;
   const id = String(productId);
-  if (!id) return false;
-
   try {
     const list = getWishlist();
-    const index = list.indexOf(id);
-    let next = [];
-
-    if (index >= 0) {
-      next = list.filter((x) => x !== id);
-    } else {
-      next = [...list, id];
-    }
-
-    localStorage.setItem(WISH_KEY, JSON.stringify(next));
+    const added = !list.includes(id);
+    writeJson(WISH_KEY, added ? [...list, id] : list.filter((x) => x !== id));
     window.dispatchEvent(new Event("wishlist-updated"));
-    return index < 0;
+    return added;
   } catch {
     return false;
   }
 }
 
-/* ═══════════════════════════════════════════════════════════════
-   ADMIN CAMPAIGN HELPERS
-═══════════════════════════════════════════════════════════════ */
-
-export function isCampaignProduct(product) {
-  if (!product || typeof product !== "object") return false;
+/* ───────────── campaigns ───────────── */
+export function isCampaignProduct(p) {
+  if (!p || typeof p !== "object") return false;
+  if (isOn(p.is_campaign)) return true;
   if (
-    product.is_campaign === true ||
-    product.is_campaign === 1 ||
-    product.is_campaign === "true"
+    p.campaign_id || p.campaignId ||
+    p.campaign_slug || p.campaignSlug ||
+    p.campaign_tag || p.campaignTag ||
+    p.campaign_name || p.campaignName ||
+    p.campaign_title || p.campaignTitle
   ) {
     return true;
   }
-  if (product.campaign_id || product.campaignId) return true;
-  if (product.campaign_slug || product.campaignSlug) return true;
-  if (product.campaign_tag || product.campaignTag) return true;
-  if (product.campaign_name || product.campaignName) return true;
-  if (product.campaign_title || product.campaignTitle) return true;
-  if (typeof product.campaign === "string" && product.campaign.trim())
-    return true;
-  if (product.campaign && typeof product.campaign === "object") return true;
-  return false;
+  if (typeof p.campaign === "string") return Boolean(p.campaign.trim());
+  return Boolean(p.campaign && typeof p.campaign === "object");
 }
 
-export function getCampaignTag(productOrCampaign) {
-  if (!productOrCampaign || typeof productOrCampaign !== "object") return null;
+export function getCampaignTag(src) {
+  if (!src || typeof src !== "object") return null;
 
-  const direct =
-    productOrCampaign.campaign_name ||
-    productOrCampaign.campaignName ||
-    productOrCampaign.campaign_title ||
-    productOrCampaign.campaignTitle ||
-    productOrCampaign.campaign_tag ||
-    productOrCampaign.campaignTag ||
-    productOrCampaign.title ||
-    productOrCampaign.name ||
-    null;
+  const direct = firstText(
+    src.campaign_name, src.campaignName,
+    src.campaign_title, src.campaignTitle,
+    src.campaign_tag, src.campaignTag,
+    src.title, src.name,
+    typeof src.campaign === "string" ? src.campaign : null
+  );
+  if (direct) return normalize(direct);
 
-  if (typeof direct === "string" && direct.trim()) return normalize(direct);
-
-  if (
-    typeof productOrCampaign.campaign === "string" &&
-    productOrCampaign.campaign.trim()
-  ) {
-    return normalize(productOrCampaign.campaign);
+  if (src.campaign && typeof src.campaign === "object") {
+    const nested = firstText(
+      src.campaign.name, src.campaign.title, src.campaign.tag, src.campaign.slug
+    );
+    if (nested) return normalize(nested);
   }
-
-  if (
-    productOrCampaign.campaign &&
-    typeof productOrCampaign.campaign === "object"
-  ) {
-    const nested =
-      productOrCampaign.campaign.name ||
-      productOrCampaign.campaign.title ||
-      productOrCampaign.campaign.tag ||
-      productOrCampaign.campaign.slug ||
-      null;
-    if (nested) return normalize(String(nested));
-  }
-
-  if (isCampaignProduct(productOrCampaign)) return "Special Campaign";
-  return null;
+  return isCampaignProduct(src) ? "Special Campaign" : null;
 }
 
-export function getCampaignKey(productOrCampaign) {
-  if (!productOrCampaign || typeof productOrCampaign !== "object") return "";
-
-  const key =
-    productOrCampaign.campaign_slug ||
-    productOrCampaign.campaignSlug ||
-    productOrCampaign.slug ||
-    productOrCampaign.campaign_id ||
-    productOrCampaign.campaignId ||
-    productOrCampaign.id ||
-    getCampaignTag(productOrCampaign) ||
-    "";
-
-  return String(key).trim();
+export function getCampaignKey(src) {
+  if (!src || typeof src !== "object") return "";
+  const key = firstDefined(
+    src.campaign_slug, src.campaignSlug, src.slug,
+    src.campaign_id, src.campaignId, src.id,
+    getCampaignTag(src)
+  );
+  return String(key ?? "").trim();
 }
 
-export function getCampaignBanner(campaign, fallback = "/placeholder.png") {
+export function getCampaignBanner(campaign, fallback = PLACEHOLDER) {
   if (!campaign) return fallback;
-
   const raw =
-    campaign.banner_url ||
-    campaign.bannerUrl ||
-    campaign.image_url ||
-    campaign.imageUrl ||
-    campaign.banner ||
-    campaign.image ||
-    campaign.cover_url ||
-    campaign.coverUrl ||
-    null;
-
+    campaign.banner_url || campaign.bannerUrl ||
+    campaign.image_url || campaign.imageUrl ||
+    campaign.banner || campaign.image ||
+    campaign.cover_url || campaign.coverUrl;
   if (!raw) return fallback;
-  if (typeof raw === "string") {
-    if (raw.startsWith("http") || raw.startsWith("/")) return raw;
-    return primaryImg(raw) || fallback;
+  if (typeof raw === "string" && (raw.startsWith("http") || raw.startsWith("/"))) {
+    return raw;
   }
   return primaryImg(raw) || fallback;
 }
@@ -403,36 +283,30 @@ export function getCampaignBanner(campaign, fallback = "/placeholder.png") {
 export function normalizeCampaign(raw) {
   if (!raw || typeof raw !== "object") return null;
 
-  const title =
-    raw.title ||
-    raw.name ||
-    raw.campaign_name ||
-    raw.campaignName ||
-    raw.campaign_title ||
-    "Campaign";
+  const title = normalize(
+    raw.title || raw.name || raw.campaign_name || raw.campaignName ||
+      raw.campaign_title || "Campaign"
+  );
+  const key = getCampaignKey(raw) || title;
 
-  const key = getCampaignKey(raw) || String(title);
+  // treat a campaign as live unless it says otherwise
+  const hasFlag =
+    raw.is_active !== undefined || raw.active !== undefined || raw.status !== undefined;
+  const isActive = hasFlag
+    ? isOn(raw.is_active) || raw.active === true ||
+      raw.status === "active" || raw.status === "live"
+    : true;
 
   return {
     id: raw.id || raw.campaign_id || key,
     key: String(key),
-    title: normalize(String(title)),
+    title,
     subtitle: normalize(
-      String(
-        raw.subtitle || raw.description || raw.tagline || raw.summary || ""
-      )
+      raw.subtitle || raw.description || raw.tagline || raw.summary || ""
     ),
     slug: raw.slug || raw.campaign_slug || key,
     banner: getCampaignBanner(raw),
-    isActive:
-      raw.is_active === true ||
-      raw.is_active === 1 ||
-      raw.active === true ||
-      raw.status === "active" ||
-      raw.status === "live" ||
-      (raw.is_active === undefined &&
-        raw.active === undefined &&
-        raw.status === undefined),
+    isActive,
     startsAt: raw.starts_at || raw.start_at || raw.startsAt || null,
     endsAt: raw.ends_at || raw.end_at || raw.endsAt || null,
     raw,
@@ -440,169 +314,107 @@ export function normalizeCampaign(raw) {
 }
 
 export function filterActiveCampaigns(input) {
-  const list = extractProductsArray(input);
-  return list
-    .map(normalizeCampaign)
-    .filter(Boolean)
-    .filter((c) => c.isActive);
+  const list = extractList(input, ["campaigns"]);
+  return list.map(normalizeCampaign).filter((c) => c && c.isActive);
 }
 
-export function filterProductsByCampaign(products, campaignQuery) {
-  if (!Array.isArray(products) || !products.length) return [];
-  const q = normalize(String(campaignQuery || "")).toLowerCase();
-  if (!q) {
-    return products.filter(isCampaignProduct);
-  }
-
-  return products.filter((p) => {
-    const tag = (getCampaignTag(p) || "").toLowerCase();
-    const key = (getCampaignKey(p) || "").toLowerCase();
-    const cid = String(p.campaign_id || p.campaignId || "").toLowerCase();
-    const cslug = String(p.campaign_slug || p.campaignSlug || "").toLowerCase();
-    const cname = String(p.campaign_name || p.campaignName || "").toLowerCase();
-    const nested =
-      p.campaign && typeof p.campaign === "object"
-        ? normalize(
-            String(
-              p.campaign.name ||
-                p.campaign.title ||
-                p.campaign.slug ||
-                p.campaign.id ||
-                ""
-            )
-          ).toLowerCase()
-        : "";
-
-    return (
-      tag === q ||
-      key === q ||
-      cid === q ||
-      cslug === q ||
-      cname === q ||
-      nested === q ||
-      tag.includes(q) ||
-      cname.includes(q) ||
-      nested.includes(q)
-    );
-  });
-}
-
-/* ═══════════════════════════════════════════════════════════════
-   PRODUCT SECTION PARTITIONER
-═══════════════════════════════════════════════════════════════ */
-
+/* ───────────── homepage sections ───────────── */
 export function partitionAdminProductSections(products = []) {
-  const list = Array.isArray(products) ? products : [];
-
-  const visible = list.filter((p) => {
+  const all = (Array.isArray(products) ? products : []).filter((p) => {
     if (!p) return false;
-    if (p.is_hidden === true || p.is_hidden === 1 || p.is_hidden === "true")
-      return false;
-    if (p.status && String(p.status).toLowerCase() === "hidden") return false;
-    return true;
+    if (isOn(p.is_hidden)) return false;
+    return String(p.status || "").toLowerCase() !== "hidden";
   });
 
-  const trending = visible.filter(
-    (p) => p.is_trending === true || p.is_trending === 1 || p.trending === true
-  );
-  const featured = visible.filter(
-    (p) => p.is_featured === true || p.is_featured === 1 || p.featured === true
-  );
-  const sponsored = visible.filter(
-    (p) =>
-      p.is_sponsored === true || p.is_sponsored === 1 || p.sponsored === true
-  );
-  const campaign = visible.filter(isCampaignProduct);
-
-  const flash = visible.filter((p) => {
-    const price = parseNum(p.price ?? p.selling_price ?? p.sale_price);
-    const oldPrice = parseNum(
-      p.old_price ?? p.original_price ?? p.regular_price ?? p.compare_at_price
-    );
-    return calcDiscountPct(price, oldPrice) > 0;
-  });
+  const flagged = (...keys) => all.filter((p) => keys.some((k) => isOn(p[k])));
 
   return {
-    all: visible,
-    trending,
-    featured,
-    sponsored,
-    campaign,
-    flash,
+    all,
+    trending: flagged("is_trending", "trending"),
+    featured: flagged("is_featured", "featured"),
+    sponsored: flagged("is_sponsored", "sponsored"),
+    campaign: all.filter(isCampaignProduct),
+    flash: all.filter((p) => {
+      const price = parseNum(firstDefined(p.price, p.selling_price, p.sale_price));
+      const old = parseNum(
+        firstDefined(p.old_price, p.original_price, p.regular_price, p.compare_at_price)
+      );
+      return calcDiscountPct(price, old) > 0;
+    }),
   };
 }
 
-/* ═══════════════════════════════════════════════════════════════
-   COUNTDOWN TIMER
-═══════════════════════════════════════════════════════════════ */
-
+/* ───────────── countdown to midnight (WAT, UTC+1) ───────────── */
 export function getMidnightWATTimeLeft(now = new Date()) {
-  const WAT_OFFSET_MS = 60 * 60 * 1000;
-  const utcMs = now.getTime() + now.getTimezoneOffset() * 60 * 1000;
-  const watNow = new Date(utcMs + WAT_OFFSET_MS);
+  const HOUR = 3_600_000;
+  const DAY = 24 * HOUR;
+  const watMs = now.getTime() + HOUR;           // shift UTC → WAT
+  const totalMs = DAY - (((watMs % DAY) + DAY) % DAY);
 
-  const midnight = new Date(watNow);
-  midnight.setHours(23, 59, 59, 999);
-
-  let diff = midnight.getTime() - watNow.getTime();
-  if (diff < 0) diff = 0;
-
-  const hours = Math.floor(diff / (1000 * 60 * 60));
-  const minutes = Math.floor((diff % (1000 * 60 * 60)) / (1000 * 60));
-  const seconds = Math.floor((diff % (1000 * 60)) / 1000);
-
+  const pad = (n) => String(n).padStart(2, "0");
   return {
-    hours: String(hours).padStart(2, "0"),
-    minutes: String(minutes).padStart(2, "0"),
-    seconds: String(seconds).padStart(2, "0"),
-    totalMs: diff,
+    hours: pad(Math.floor(totalMs / HOUR)),
+    minutes: pad(Math.floor((totalMs % HOUR) / 60_000)),
+    seconds: pad(Math.floor((totalMs % 60_000) / 1000)),
+    totalMs,
   };
 }
 
-/* ═══════════════════════════════════════════════════════════════
-   RESPONSE ENVELOPE EXTRACTION
-═══════════════════════════════════════════════════════════════ */
+/* ───────────── response extraction ───────────── */
+const LIST_KEYS = ["products", "items", "rows", "results", "data"];
 
-export function extractProductsArray(data) {
-  if (!data) return [];
+/** Finds the array in any common envelope shape. */
+export function extractList(data, extraKeys = []) {
   if (Array.isArray(data)) return data;
-  if (data.data && Array.isArray(data.data.products)) return data.data.products;
-  if (Array.isArray(data.products)) return data.products;
-  if (data.data && Array.isArray(data.data.items)) return data.data.items;
-  if (data.data && Array.isArray(data.data)) return data.data;
-  if (Array.isArray(data.items)) return data.items;
-  if (Array.isArray(data.rows)) return data.rows;
-  if (Array.isArray(data.results)) return data.results;
+  if (!data || typeof data !== "object") return [];
+
+  const keys = [...extraKeys, ...LIST_KEYS];
+  for (const k of keys) if (Array.isArray(data[k])) return data[k];
+
+  const inner = data.data;
+  if (inner && typeof inner === "object") {
+    for (const k of keys) if (Array.isArray(inner[k])) return inner[k];
+  }
   return [];
 }
 
-/**
- * Pull the pagination block out of any common envelope shape.
- */
+export const extractProductsArray = (data) => extractList(data);
+
 export function extractPagination(data) {
   if (!data || typeof data !== "object") return null;
-  return (
-    data?.data?.pagination ||
-    data?.pagination ||
-    data?.data?.meta ||
-    data?.meta ||
-    null
+
+  const meta =
+    data.data?.pagination || data.pagination || data.data?.meta || data.meta || {};
+  const pick = (...vals) => firstDefined(...vals) ?? null;
+  const num = (v) => (v == null ? null : Number(v));
+
+  const total = pick(
+    meta.total, meta.totalCount, meta.total_count, meta.count,
+    data.total, data.totalCount, data.total_count, data.count, data.data?.total
   );
+  const totalPages = pick(
+    meta.totalPages, meta.total_pages, meta.pages,
+    data.totalPages, data.total_pages
+  );
+  const flag = pick(meta.hasMore, meta.has_more, data.hasMore, data.has_more);
+
+  return {
+    total: num(total),
+    totalPages: num(totalPages),
+    hasMore: typeof flag === "boolean" ? flag : null,
+  };
 }
 
-/* ═══════════════════════════════════════════════════════════════
-   NETWORK HELPERS
-═══════════════════════════════════════════════════════════════ */
-
-export async function fetchJson(path, options) {
+/* ───────────── network ───────────── */
+export async function fetchJson(path, options = {}) {
   const url = path.startsWith("http")
     ? path
     : `${API}${path.startsWith("/") ? path : `/${path}`}`;
 
   const res = await fetch(url, {
     cache: "no-store",
-    headers: { Accept: "application/json", ...(options?.headers || {}) },
     ...options,
+    headers: { Accept: "application/json", ...(options.headers || {}) },
   });
 
   if (!res.ok) {
@@ -610,57 +422,18 @@ export async function fetchJson(path, options) {
     err.status = res.status;
     throw err;
   }
-
   return res.json();
 }
 
-export async function fetchProducts(query = "") {
-  const q = query ? (query.startsWith("?") ? query : `?${query}`) : "";
-  const endpoints = [
-    `/products${q}`,
-    `/market/products${q}`,
-    `/marketplace/products${q}`,
-  ];
-
-  for (const endpoint of endpoints) {
-    try {
-      const data = await fetchJson(endpoint);
-      const items = extractProductsArray(data);
-      if (items && items.length > 0) {
-        return items;
-      }
-    } catch (err) {
-      log("fetchProducts failed for", endpoint, err?.message);
-    }
-  }
-
-  return [];
+/** Decides whether another page exists, using the best signal available. */
+function resolveHasMore({ count, page, limit, pag }) {
+  if (count === 0) return false;
+  if (typeof pag?.hasMore === "boolean") return pag.hasMore;
+  if (pag?.total > 0) return page * limit < pag.total;
+  if (pag?.totalPages > 0) return page < pag.totalPages;
+  return count >= limit; // a full page usually means there is more
 }
 
-/**
- * Paginated product fetcher for infinite scroll / page-by-page loading.
- *
- * @param {number} page   - 1-based page number
- * @param {number} limit  - Items per page
- * @param {string} sort   - "random" | "diverse" | "newest" | "bestselling" | "trending"
- * @param {string} seed   - Random-order seed (stable across pages for continuity)
- *
- * @returns {Promise<{
- *   products: any[],
- *   hasMore: boolean,
- *   nextPage: number,
- *   total: number | null,
- *   page: number,
- *   limit: number,
- *   endpointUsed: string | null
- * }>}
- *
- * Guarantees:
- *   - Always returns a usable object (never throws out)
- *   - `hasMore` is strictly `false` if the backend returned 0 items
- *   - `hasMore` is strictly `false` if page*limit >= total
- *   - Falls back to length-based heuristic only when no pagination info exists
- */
 export async function fetchProductsPage(
   page = 1,
   limit = DEFAULT_LIMIT,
@@ -670,106 +443,19 @@ export async function fetchProductsPage(
   const safePage = Math.max(1, parseInt(page, 10) || 1);
   const safeLimit = Math.max(1, parseInt(limit, 10) || DEFAULT_LIMIT);
 
-  let q = `?page=${safePage}&limit=${safeLimit}&sort=${encodeURIComponent(
-    sort
-  )}`;
-  if (seed) q += `&seed=${encodeURIComponent(seed)}`;
+  const qs = new URLSearchParams({
+    page: safePage,
+    limit: safeLimit,
+    per_page: safeLimit,
+  });
+  if (sort && sort !== "default") qs.set("sort", sort);
+  if (seed) qs.set("seed", seed);
 
-  const endpoints = [
-    `/products${q}`,
-    `/market/products${q}`,
-    `/marketplace/products${q}`,
-  ];
+  const bases = productsEndpoint
+    ? [productsEndpoint]
+    : ["/products", "/market/products", "/marketplace/products"];
 
-  let lastError = null;
-
-  for (const endpoint of endpoints) {
-    try {
-      log("fetchProductsPage →", endpoint);
-      const data = await fetchJson(endpoint);
-      const items = extractProductsArray(data);
-      const pag = extractPagination(data);
-
-      log("fetchProductsPage response:", {
-        endpoint,
-        page: safePage,
-        itemsReceived: items.length,
-        pagination: pag,
-      });
-
-      // ── If this endpoint returned no items, decide whether to try the next ──
-      // If pagination info exists, trust it: 0 items + valid pagination
-      //   = legitimate "end of list" for this endpoint (don't try fallbacks).
-      // If no pagination info exists, assume endpoint failed silently → try next.
-      if (!items.length) {
-        if (pag) {
-          return {
-            products: [],
-            hasMore: false,
-            nextPage: safePage + 1,
-            total: Number.isFinite(Number(pag.total)) ? Number(pag.total) : 0,
-            page: safePage,
-            limit: safeLimit,
-            endpointUsed: endpoint,
-          };
-        }
-        // No items AND no pagination hint → maybe this endpoint doesn't exist
-        continue;
-      }
-
-      // ── Determine hasMore ──
-      let hasMore;
-      let total = null;
-
-      if (pag) {
-        if (typeof pag.hasMore === "boolean") {
-          hasMore = pag.hasMore;
-        } else if (typeof pag.has_more === "boolean") {
-          hasMore = pag.has_more;
-        } else if (Number.isFinite(Number(pag.total))) {
-          total = Number(pag.total);
-          hasMore = safePage * safeLimit < total;
-        } else if (
-          Number.isFinite(
-            Number(pag.totalPages ?? pag.total_pages ?? pag.pages)
-          )
-        ) {
-          const totalPages = Number(
-            pag.totalPages ?? pag.total_pages ?? pag.pages
-          );
-          hasMore = safePage < totalPages;
-        } else {
-          hasMore = items.length >= safeLimit;
-        }
-
-        if (total == null && Number.isFinite(Number(pag.total))) {
-          total = Number(pag.total);
-        }
-      } else {
-        // No pagination block at all — use length heuristic
-        hasMore = items.length >= safeLimit;
-      }
-
-      return {
-        products: items,
-        hasMore: Boolean(hasMore),
-        nextPage: safePage + 1,
-        total,
-        page: safePage,
-        limit: safeLimit,
-        endpointUsed: endpoint,
-      };
-    } catch (err) {
-      lastError = err;
-      log("fetchProductsPage error on", endpoint, err?.message);
-    }
-  }
-
-  if (lastError) {
-    log("fetchProductsPage: all endpoints failed, last error:", lastError.message);
-  }
-
-  return {
+  const empty = {
     products: [],
     hasMore: false,
     nextPage: safePage + 1,
@@ -778,12 +464,39 @@ export async function fetchProductsPage(
     limit: safeLimit,
     endpointUsed: null,
   };
+
+  for (const base of bases) {
+    const endpoint = `${base}?${qs}`;
+    try {
+      log("fetchProductsPage →", endpoint);
+      const data = await fetchJson(endpoint);
+      const products = extractProductsArray(data);
+      const pag = extractPagination(data);
+      productsEndpoint = base;
+
+      return {
+        products,
+        hasMore: resolveHasMore({
+          count: products.length,
+          page: safePage,
+          limit: safeLimit,
+          pag,
+        }),
+        nextPage: safePage + 1,
+        total: pag?.total ?? null,
+        page: safePage,
+        limit: safeLimit,
+        endpointUsed: endpoint,
+      };
+    } catch (err) {
+      log("fetchProductsPage failed on", endpoint, err?.message);
+      // a cached endpoint that now fails should not lock us out
+      if (productsEndpoint === base) productsEndpoint = null;
+    }
+  }
+  return empty;
 }
 
-/**
- * Fetch all available categories from the backend.
- * Handles multiple response shapes, returns string[].
- */
 export async function fetchCategories() {
   const endpoints = [
     "/categories",
@@ -795,60 +508,33 @@ export async function fetchCategories() {
   for (const endpoint of endpoints) {
     try {
       const data = await fetchJson(endpoint);
-
-      let cats = [];
-
-      if (data?.success && data?.data && Array.isArray(data.data)) {
-        cats = data.data;
-      } else if (
-        data?.data?.categories &&
-        Array.isArray(data.data.categories)
-      ) {
-        cats = data.data.categories;
-      } else if (data?.data && Array.isArray(data.data)) {
-        cats = data.data;
-      } else if (data?.categories && Array.isArray(data.categories)) {
-        cats = data.categories;
-      } else if (Array.isArray(data)) {
-        cats = data;
-      }
-
-      if (cats.length > 0) {
-        return cats
-          .map((c) => {
-            if (typeof c === "string") return c.trim();
-            return (
-              c.name ||
-              c.category ||
-              c.title ||
-              c.label ||
-              c.category_name ||
-              ""
-            ).trim();
-          })
-          .filter(Boolean);
-      }
+      const list = extractList(data, ["categories"]);
+      const names = list
+        .map((c) =>
+          typeof c === "string"
+            ? c
+            : c?.name || c?.category || c?.title || c?.label || c?.category_name || ""
+        )
+        .map((s) => String(s).trim())
+        .filter(Boolean);
+      if (names.length) return names;
     } catch (err) {
       log("fetchCategories failed on", endpoint, err?.message);
     }
   }
-
   return [];
 }
 
 export async function fetchCampaigns(query = "") {
   const q = query ? (query.startsWith("?") ? query : `?${query}`) : "";
-  const endpoints = [`/campaigns${q}`, `/admin/campaigns${q}`];
 
-  for (const endpoint of endpoints) {
+  for (const endpoint of [`/campaigns${q}`, `/admin/campaigns${q}`]) {
     try {
-      const data = await fetchJson(endpoint);
-      const list = filterActiveCampaigns(data);
-      if (list && list.length > 0) return list;
+      const list = filterActiveCampaigns(await fetchJson(endpoint));
+      if (list.length) return list;
     } catch (err) {
       log("fetchCampaigns failed on", endpoint, err?.message);
     }
   }
-
   return [];
 }
