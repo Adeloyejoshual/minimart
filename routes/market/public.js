@@ -1,22 +1,9 @@
 /**
  * routes/market/getproducts.js
  *
- * GET /api/products             → Public product listing
- * GET /api/products/categories  → Distinct categories (fallback)
+ * GET /api/products             → Public product listing (30 per batch)
+ * GET /api/products/categories  → Distinct categories
  * GET /api/products/:idOrSlug   → Single product detail
- *
- * SEARCH (search= present):
- *   → 60 results per page (cap 200)
- *   → COUNT(*) SKIPPED — uses LIMIT+1 trick for hasMore
- *   → Default sort: relevance (ts_rank)
- *
- * BROWSE (no search):
- *   → 30 results per page
- *   → COUNT(*) included for page numbers
- *   → Default sort: newest
- *
- * PAGINATION GUARANTEE:
- *   Every ORDER BY ends with p.id for deterministic ordering.
  */
 
 import express from "express";
@@ -25,7 +12,6 @@ import {
   FULL_PRODUCT_SELECT,
   SORT_MAP,
   PUBLIC_CONDITIONS,
-  paginate,
   paginationMeta,
   isPublicProduct,
   ok,
@@ -90,10 +76,8 @@ router.get("/", async (req, res) => {
 
     const isSearch = Boolean(search && search.trim());
 
-    /* ── PAGINATION ──────────────────────────────────────────
-       Search:  60 per page, hard cap 200, no COUNT(*)
-       Browse:  30 per page, standard paginate(), COUNT(*)
-    ────────────────────────────────────────────────────────── */
+    /* ── DIRECT & SAFE PAGINATION PARSING ────────────────── */
+    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
     let limit, offset;
 
     if (isSearch) {
@@ -101,11 +85,17 @@ router.get("/", async (req, res) => {
       limit = Number.isFinite(requested) && requested > 0
         ? Math.min(requested, SEARCH_MAX_LIMIT)
         : SEARCH_PAGE_SIZE;
-      offset = Math.max(parseInt(req.query.offset, 10) || 0, 0);
+      offset = req.query.offset !== undefined
+        ? Math.max(0, parseInt(req.query.offset, 10) || 0)
+        : (page - 1) * limit;
     } else {
-      const pag = paginate(req.query);
-      limit = pag.limit;
-      offset = pag.offset;
+      const requested = parseInt(req.query.limit || req.query.per_page, 10);
+      limit = Number.isFinite(requested) && requested > 0
+        ? Math.min(requested, 100)
+        : BROWSE_PAGE_SIZE; // Default 30
+      offset = req.query.offset !== undefined
+        ? Math.max(0, parseInt(req.query.offset, 10) || 0)
+        : (page - 1) * limit;
     }
 
     // Random-order seed
@@ -135,7 +125,7 @@ router.get("/", async (req, res) => {
       p += 2;
     }
 
-    if (category) {
+    if (category && category !== "All") {
       conditions.push(
         `(p.category ILIKE $${p} OR p.category_id::text = $${p})`
       );
@@ -192,10 +182,11 @@ router.get("/", async (req, res) => {
 
     /* ── ORDER BY ──────────────────────────────────────────── */
     let order;
-    let seedIdx = null;
+    let seedParam = null;
 
     if (sort === "random" && rawSeed) {
-      seedIdx = p++;
+      seedParam = rawSeed;
+      const seedIdx = p++;
       order = `ROW_NUMBER() OVER (
                  PARTITION BY p.category
                  ORDER BY md5(p.id::text || $${seedIdx}::text), p.id
@@ -221,25 +212,19 @@ router.get("/", async (req, res) => {
                p.created_at DESC,
                p.id ASC`;
     } else if (isSearch && sort === "newest") {
-      // Search default: relevance first
       order = `ts_rank(p.search_vector, plainto_tsquery('english', $1)) DESC,
                p.created_at DESC,
                p.id ASC`;
     } else {
-      order = `${SORT_MAP[sort] || SORT_MAP.newest}, p.id ASC`;
+      order = `${SORT_MAP[sort] || SORT_MAP.newest || "p.created_at DESC"}, p.id ASC`;
     }
 
     /* ── EXECUTE ───────────────────────────────────────────── */
-    const queryParams = [...params, ...(seedIdx ? [rawSeed] : [])];
+    const queryParams = [...params, ...(seedParam ? [seedParam] : [])];
     const limitIdx = p++;
     const offsetIdx = p++;
 
     if (isSearch) {
-      /* ── SEARCH PATH: no COUNT(*), LIMIT+1 trick ─────────
-         Fetch limit + 1 rows. If we get 61 rows for limit=60,
-         we know there are more. Slice off the extra row.
-         This avoids the expensive full-table COUNT(*) scan.
-      ──────────────────────────────────────────────────────── */
       const { rows } = await pool.query(
         `${FULL_PRODUCT_SELECT} ${where} ORDER BY ${order}
          LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
@@ -252,11 +237,11 @@ router.get("/", async (req, res) => {
       ok(res, {
         data: {
           products,
-          sort: seedIdx ? "random" : sort,
-          seed: seedIdx ? rawSeed : null,
+          sort: seedParam ? "random" : sort,
+          seed: seedParam ? rawSeed : null,
           pagination: {
             total: null,
-            page: Math.floor(offset / limit) + 1,
+            page,
             limit,
             totalPages: null,
             hasMore,
@@ -264,7 +249,6 @@ router.get("/", async (req, res) => {
         },
       });
     } else {
-      /* ── BROWSE PATH: COUNT(*) for page numbers ────────── */
       const [{ rows }, countRes] = await Promise.all([
         pool.query(
           `${FULL_PRODUCT_SELECT} ${where} ORDER BY ${order}
@@ -277,20 +261,20 @@ router.get("/", async (req, res) => {
         ),
       ]);
 
-      const total = parseInt(countRes.rows[0].count, 10);
+      const total = parseInt(countRes.rows[0]?.count || 0, 10);
+      const hasMore = offset + rows.length < total;
 
       ok(res, {
         data: {
           products: rows,
-          sort: seedIdx ? "random" : sort,
-          seed: seedIdx ? rawSeed : null,
+          sort: seedParam ? "random" : sort,
+          seed: seedParam ? rawSeed : null,
           pagination: {
-            ...paginationMeta(total, limit, offset),
             total,
-            page: Math.floor(offset / limit) + 1,
+            page,
             limit,
             totalPages: Math.max(1, Math.ceil(total / limit)),
-            hasMore: offset + rows.length < total,
+            hasMore,
           },
         },
       });
@@ -340,9 +324,6 @@ router.get("/:idOrSlug", async (req, res) => {
   }
 });
 
-/* ══════════════════════════════════════════════════════════════
-   Track view
-══════════════════════════════════════════════════════════════ */
 async function trackView(productId, req) {
   const ipRaw =
     req.headers["x-forwarded-for"]?.split(",")[0]?.trim() ||
