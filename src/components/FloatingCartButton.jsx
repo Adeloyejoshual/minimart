@@ -4,9 +4,8 @@
  * Snaps to left or right edge on release · remembers position
  */
 
-import { useRef, useState, useEffect, memo } from "react";
+import React, { useRef, useState, useEffect, memo } from "react";
 import { FiShoppingBag } from "react-icons/fi";
-
 import "./styles/FloatingCartButton.css";
 
 const POS_KEY = "lm-cart-btn-pos";
@@ -21,23 +20,19 @@ function loadPos() {
   try {
     const p = JSON.parse(localStorage.getItem(POS_KEY) || "null");
     if (p && Number.isFinite(p.x) && Number.isFinite(p.y)) return p;
-  } catch {
-    /* ignore */
-  }
+  } catch {}
   return null;
 }
 
 function savePos(p) {
   try {
     localStorage.setItem(POS_KEY, JSON.stringify(p));
-  } catch {
-    /* ignore */
-  }
+  } catch {}
 }
 
 function bounds() {
-  const w = window.innerWidth;
-  const h = window.innerHeight;
+  const w = typeof window !== "undefined" ? window.innerWidth : 360;
+  const h = typeof window !== "undefined" ? window.innerHeight : 640;
 
   return {
     minX: PAD,
@@ -49,7 +44,6 @@ function bounds() {
 
 function defaultPos() {
   const b = bounds();
-
   return {
     x: b.maxX,
     y: Math.max(b.minY, window.innerHeight - SIZE - 110),
@@ -58,7 +52,6 @@ function defaultPos() {
 
 function clampPos(p) {
   const b = bounds();
-
   return {
     x: clamp(p.x, b.minX, b.maxX),
     y: clamp(p.y, b.minY, b.maxY),
@@ -68,7 +61,6 @@ function clampPos(p) {
 function FloatingCartButton({ count = 0, onClick, icon }) {
   const [pos, setPos] = useState(() => {
     if (typeof window === "undefined") return null;
-
     const loaded = loadPos();
     return loaded ? clampPos(loaded) : null;
   });
@@ -94,7 +86,6 @@ function FloatingCartButton({ count = 0, onClick, icon }) {
     };
 
     window.addEventListener("resize", onResize);
-
     return () => window.removeEventListener("resize", onResize);
   }, []);
 
@@ -102,7 +93,6 @@ function FloatingCartButton({ count = 0, onClick, icon }) {
     if (e.pointerType === "mouse" && e.button !== 0) return;
 
     const cur = pos || defaultPos();
-
     drag.current = {
       active: true,
       moved: false,
@@ -114,14 +104,11 @@ function FloatingCartButton({ count = 0, onClick, icon }) {
 
     try {
       e.currentTarget.setPointerCapture(e.pointerId);
-    } catch {
-      /* ignore */
-    }
+    } catch {}
   };
 
   const onPointerMove = (e) => {
     const d = drag.current;
-
     if (!d.active) return;
 
     const dx = e.clientX - d.sx;
@@ -144,42 +131,35 @@ function FloatingCartButton({ count = 0, onClick, icon }) {
 
   const endDrag = (e) => {
     const d = drag.current;
-
     if (!d.active) return;
 
+    const wasMoved = d.moved;
     d.active = false;
     setDragging(false);
 
     try {
       e?.currentTarget?.releasePointerCapture?.(e.pointerId);
-    } catch {
-      /* ignore */
-    }
+    } catch {}
 
-    if (d.moved) {
+    if (wasMoved) {
       setPos((p) => {
         if (!p) return p;
-
         const mid = window.innerWidth / 2;
-
         const snapped = clampPos({
-          x:
-            p.x + SIZE / 2 < mid
-              ? PAD
-              : window.innerWidth - SIZE - PAD,
+          x: p.x + SIZE / 2 < mid ? PAD : window.innerWidth - SIZE - PAD,
           y: p.y,
         });
-
         savePos(snapped);
-
         return snapped;
       });
     } else {
+      e.preventDefault();
       onClick?.();
     }
   };
 
-  if (!count || count < 1) return null;
+  const numericCount = Number(count) || 0;
+  if (numericCount < 1) return null;
 
   const style = pos
     ? {
@@ -198,22 +178,20 @@ function FloatingCartButton({ count = 0, onClick, icon }) {
   return (
     <button
       type="button"
-      className={`mdp-float-cart${
-        dragging ? " mdp-float-cart--dragging" : ""
-      }`}
+      className={`mdp-float-cart${dragging ? " mdp-float-cart--dragging" : ""}`}
       style={style}
       onPointerDown={onPointerDown}
       onPointerMove={onPointerMove}
       onPointerUp={endDrag}
       onPointerCancel={endDrag}
-      aria-label={`View cart, ${count} items. Drag to move.`}
+      aria-label={`View cart, ${numericCount} items. Drag to move.`}
     >
       <span className="mdp-float-cart__icon" aria-hidden="true">
         {icon || <FiShoppingBag size={22} />}
       </span>
 
       <span className="mdp-float-cart__badge">
-        {count > 99 ? "99+" : count}
+        {numericCount > 99 ? "99+" : numericCount}
       </span>
     </button>
   );
