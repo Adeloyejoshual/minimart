@@ -28,7 +28,7 @@ import '../styles/Minimart.css';
 const PAGE_LIMIT = 30;
 const PAGES_PER_BLOCK = 3;
 const BLOCK_SIZE = PAGE_LIMIT * PAGES_PER_BLOCK;
-const SORT_MODE = 'random'; // Random load mode
+const SORT_MODE = 'random';
 const SEARCH_ROUTE = '/m/search';
 
 const makeSeed = () =>
@@ -59,64 +59,127 @@ function getAuthToken() {
     if (val) return val;
   }
   try {
-    const rawUser =
-      localStorage.getItem('user') || localStorage.getItem('buyer');
+    const rawUser = localStorage.getItem('user') || localStorage.getItem('buyer');
     if (rawUser) {
       const parsed = JSON.parse(rawUser);
-      if (parsed.token || parsed.accessToken) {
-        return parsed.token || parsed.accessToken;
-      }
+      if (parsed.token || parsed.accessToken) return parsed.token || parsed.accessToken;
     }
-  } catch { /* ignore */ }
+  } catch {}
   return null;
+}
+
+/* ══════════════════════════════════════════════════════════
+   Deep Cart Calculation (Counts exact quantities added)
+══════════════════════════════════════════════════════════ */
+function extractCartTotal(payload) {
+  if (!payload) return 0;
+  if (typeof payload === 'number') return payload;
+
+  // Direct array of cart items
+  if (Array.isArray(payload)) {
+    return payload.reduce((sum, item) => {
+      const q = Number(item?.quantity ?? item?.qty ?? item?.count ?? 1);
+      return sum + (Number.isFinite(q) && q > 0 ? q : 1);
+    }, 0);
+  }
+
+  if (typeof payload === 'object') {
+    const directTotal =
+      payload.total_qty ??
+      payload.total_quantity ??
+      payload.totalQty ??
+      payload.item_count ??
+      payload.itemCount ??
+      payload.total_items;
+
+    if (directTotal !== undefined && Number.isFinite(Number(directTotal))) {
+      return Number(directTotal);
+    }
+
+    const items =
+      payload.items ||
+      payload.data?.items ||
+      payload.cart?.items ||
+      payload.cart ||
+      payload.products;
+
+    if (Array.isArray(items)) {
+      return items.reduce((sum, item) => {
+        const q = Number(item?.quantity ?? item?.qty ?? item?.count ?? 1);
+        return sum + (Number.isFinite(q) && q > 0 ? q : 1);
+      }, 0);
+    }
+  }
+  return 0;
 }
 
 function useCartCount() {
   const [count, setCount] = useState(0);
 
   const refreshCart = useCallback(async () => {
+    let bestCount = 0;
+
+    // 1. Scan all local storage cart keys (including mm_cart from mobileHelpers)
+    const LOCAL_CART_KEYS = [
+      'mm_cart',
+      'lm-cart',
+      'lm_cart',
+      'cart',
+      'loemart_cart',
+      'loemart-cart',
+      'cart_items',
+    ];
+
+    for (const key of LOCAL_CART_KEYS) {
+      try {
+        const raw = localStorage.getItem(key) || sessionStorage.getItem(key);
+        if (raw) {
+          const parsed = JSON.parse(raw);
+          const c = extractCartTotal(parsed);
+          if (c > bestCount) bestCount = c;
+        }
+      } catch {}
+    }
+
+    // 2. Scan backend API
     try {
       const token = getAuthToken();
       const headers = { 'Content-Type': 'application/json' };
       if (token) headers['Authorization'] = `Bearer ${token}`;
 
       const res = await fetch('/api/cart', { headers, credentials: 'include' });
-
       if (res.ok) {
         const json = await res.json();
-        const payload = json?.data?.data || json?.data || {};
-        const total =
-          payload.total_qty ??
-          payload.item_count ??
-          (Array.isArray(payload.items) ? payload.items.length : 0);
-        setCount(Number(total) || 0);
-        return;
-      }
-
-      const guestCartRaw =
-        localStorage.getItem('lm-cart') || localStorage.getItem('cart');
-      if (guestCartRaw) {
-        const guestParsed = JSON.parse(guestCartRaw);
-        if (Array.isArray(guestParsed)) {
-          setCount(guestParsed.length);
-          return;
+        const payload = json?.data?.data || json?.data || json?.cart || json;
+        const apiCount = extractCartTotal(payload);
+        if (apiCount > 0 || bestCount === 0) {
+          bestCount = Math.max(bestCount, apiCount);
         }
       }
-      setCount(0);
-    } catch {
-      setCount(0);
-    }
+    } catch {}
+
+    setCount(bestCount);
   }, []);
 
   useEffect(() => {
     refreshCart();
-    window.addEventListener('cart-updated', refreshCart);
-    window.addEventListener('storage', refreshCart);
-    window.addEventListener('focus', refreshCart);
+
+    const events = [
+      'cart-updated',
+      'cart:updated',
+      'cart_updated',
+      'cart-changed',
+      'cartChanged',
+      'storage',
+      'focus',
+    ];
+
+    events.forEach((ev) => window.addEventListener(ev, refreshCart));
+    const interval = setInterval(refreshCart, 4000);
+
     return () => {
-      window.removeEventListener('cart-updated', refreshCart);
-      window.removeEventListener('storage', refreshCart);
-      window.removeEventListener('focus', refreshCart);
+      events.forEach((ev) => window.removeEventListener(ev, refreshCart));
+      clearInterval(interval);
     };
   }, [refreshCart]);
 
@@ -196,7 +259,7 @@ export default function HomePageMobile() {
 
   const [blockIndex, setBlockIndex] = useState(0);
   const [totalProducts, setTotalProducts] = useState(null);
-  const [pagesLoaded, setPagesLoaded] = useState(0); // 1 = 30, 2 = 60, 3 = 90
+  const [pagesLoaded, setPagesLoaded] = useState(0);
   const [hasMore, setHasMore] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [showScrollTop, setShowScrollTop] = useState(false);
@@ -240,11 +303,9 @@ export default function HomePageMobile() {
     const ro = new ResizeObserver(measure);
     ro.observe(el);
     window.addEventListener('resize', measure);
-    window.addEventListener('orientationchange', measure);
     return () => {
       ro.disconnect();
       window.removeEventListener('resize', measure);
-      window.removeEventListener('orientationchange', measure);
     };
   }, [initialLoaded]);
 
@@ -261,7 +322,6 @@ export default function HomePageMobile() {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  // Cache current block in memory for fast Previous navigation
   useEffect(() => {
     if (loading || products.length === 0) return;
     blocksCacheRef.current[blockIndex] = {
@@ -302,7 +362,6 @@ export default function HomePageMobile() {
     setLoading(true);
     loadingRef.current = true;
 
-    // Block 0 => Page 1; Block 1 => Page 4; Block 2 => Page 7
     const firstApiPage = b * PAGES_PER_BLOCK + 1;
     nextPageRef.current = firstApiPage;
 
@@ -335,7 +394,6 @@ export default function HomePageMobile() {
     }
   }, [absorbCategories]);
 
-  /* ── Initial mount ── */
   useEffect(() => {
     let isMounted = true;
 
@@ -353,7 +411,6 @@ export default function HomePageMobile() {
     })();
 
     loadBlock(0);
-
     return () => { isMounted = false; };
   }, [loadBlock]);
 
@@ -445,7 +502,17 @@ export default function HomePageMobile() {
     }
   };
 
-  const handleFloatingCartClick = () => navigate('/cart');
+  /* ── Dedicated Cart Navigation (Handles /cart, /m/cart, and /loemart/cart) ── */
+  const handleCartNavigate = () => {
+    const p = window.location.pathname;
+    if (p.startsWith('/loemart') && !p.startsWith('/loemart/cart')) {
+      navigate('/loemart/cart');
+    } else if (p.startsWith('/m') && !p.startsWith('/m/cart')) {
+      navigate('/m/cart');
+    } else {
+      navigate('/cart');
+    }
+  };
 
   const handleSearchNavigate = (initialQuery = '') => {
     const target = initialQuery
@@ -499,6 +566,7 @@ export default function HomePageMobile() {
         onSelectCategory={handleCategorySelect}
         cartCount={cartCount}
         onSearchClick={() => handleSearchNavigate()}
+        onCartClick={handleCartNavigate}
       />
 
       <MobileHeroBanner />
@@ -725,7 +793,8 @@ export default function HomePageMobile() {
       <Footer />
       <BottomNav />
 
-      <FloatingCartButton count={cartCount} onClick={handleFloatingCartClick} />
+      {/* Floating Cart Button (shows live accurate quantity sum) */}
+      <FloatingCartButton count={cartCount} onClick={handleCartNavigate} />
 
       <button
         type="button"
