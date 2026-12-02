@@ -48,6 +48,28 @@ function mergeUnique(prev, incoming) {
   return out;
 }
 
+/**
+ * Robust check to determine if more items exist on the server
+ */
+function checkHasMore(result, incomingLength, currentTotalLoaded) {
+  if (incomingLength === 0 || incomingLength < PAGE_LIMIT) return false;
+  if (result && typeof result.hasMore === 'boolean') return result.hasMore;
+  if (result && typeof result.has_more === 'boolean') return result.has_more;
+
+  const total =
+    result?.total ??
+    result?.totalProducts ??
+    result?.total_count ??
+    result?.count ??
+    result?.meta?.total;
+
+  if (total != null && !isNaN(Number(total))) {
+    return currentTotalLoaded < Number(total);
+  }
+
+  return incomingLength >= PAGE_LIMIT;
+}
+
 function getAuthToken() {
   const keys = [
     'token', 'buyer_token', 'auth_token', 'access_token',
@@ -130,16 +152,16 @@ function InlineSpinner({ label = 'Loading more products…' }) {
         flexDirection: 'column',
         justifyContent: 'center',
         alignItems: 'center',
-        padding: '32px 0',
+        padding: '24px 0',
         minHeight: 80,
-        gap: 12,
+        gap: 10,
       }}
       role="status"
     >
       <div
         style={{
-          width: 32,
-          height: 32,
+          width: 30,
+          height: 30,
           border: '3px solid #e9ecef',
           borderTop: '3px solid #ff6000',
           borderRadius: '50%',
@@ -195,7 +217,7 @@ export default function HomePageMobile() {
 
   const [blockIndex, setBlockIndex] = useState(0);
   const [totalProducts, setTotalProducts] = useState(null);
-  const [pagesLoaded, setPagesLoaded] = useState(0);
+  const [pagesLoaded, setPagesLoaded] = useState(0); // 1 = 30 items, 2 = 60 items, 3 = 90 items
   const [hasMore, setHasMore] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [showScrollTop, setShowScrollTop] = useState(false);
@@ -206,7 +228,7 @@ export default function HomePageMobile() {
   const sentinelRef = useRef(null);
   const blocksCacheRef = useRef({});
   const apiCategoriesRef = useRef(false);
-  const productsRef = useRef([]); // always-current copy for duplicate detection
+  const productsRef = useRef([]);
 
   const headerRef = useRef(null);
   const [headerHeight, setHeaderHeight] = useState(160);
@@ -214,17 +236,19 @@ export default function HomePageMobile() {
   const [selectedProductForVariant, setSelectedProductForVariant] = useState(null);
   const [isVariantSheetOpen, setIsVariantSheetOpen] = useState(false);
 
-  // Auto-load runs ONLY after batch 1 and 2 (stops after the 3rd batch of 30)
+  // Auto-loads batch 2 and batch 3, then stops at 90 items
   const canAutoLoad =
     hasMore && pagesLoaded > 0 && pagesLoaded < PAGES_PER_BLOCK && !loading;
 
   const blockEnded = pagesLoaded >= PAGES_PER_BLOCK || !hasMore;
   const totalBlocks =
-    totalProducts != null
+    totalProducts != null && totalProducts > 0
       ? Math.max(1, Math.ceil(totalProducts / BLOCK_SIZE))
       : null;
 
-  // Keep productsRef in sync
+  const hasNextBlock =
+    totalBlocks != null ? blockIndex + 1 < totalBlocks : hasMore;
+
   useEffect(() => {
     productsRef.current = products;
   }, [products]);
@@ -261,7 +285,7 @@ export default function HomePageMobile() {
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  // Cache each block so "Previous" is instant
+  // Cache visited blocks so "Previous" is instant
   useEffect(() => {
     if (loading) return;
     blocksCacheRef.current[blockIndex] = {
@@ -281,7 +305,7 @@ export default function HomePageMobile() {
     setCategories((prev) => Array.from(new Set([...prev, ...found])));
   }, []);
 
-  /* ── Load a full block (first 30 of a 90-item page) ── */
+  /* ── Load a full block (Starts with first 30 items) ── */
   const loadBlock = useCallback(async (b) => {
     window.scrollTo({ top: 0, behavior: 'auto' });
     setBlockIndex(b);
@@ -293,6 +317,7 @@ export default function HomePageMobile() {
       setHasMore(cached.hasMore);
       nextPageRef.current = cached.nextPage;
       setLoading(false);
+      loadingRef.current = false;
       return;
     }
 
@@ -309,18 +334,26 @@ export default function HomePageMobile() {
       const result = await fetchProductsPage(
         firstApiPage, PAGE_LIMIT, SORT_MODE, seedRef.current
       );
-      const incoming = Array.isArray(result.products) ? result.products : [];
+      const incoming = Array.isArray(result?.products)
+        ? result.products
+        : Array.isArray(result?.data)
+        ? result.data
+        : Array.isArray(result)
+        ? result
+        : [];
 
       if (incoming.length === 0) {
         setProducts([]);
         setPagesLoaded(0);
         setHasMore(false);
       } else {
-        setProducts(mergeUnique([], incoming));
+        const unique = mergeUnique([], incoming);
+        setProducts(unique);
         nextPageRef.current = firstApiPage + 1;
         setPagesLoaded(1);
-        setHasMore(incoming.length >= PAGE_LIMIT && Boolean(result.hasMore));
-        if (result.total != null) setTotalProducts(result.total);
+        const more = checkHasMore(result, incoming.length, firstApiPage * PAGE_LIMIT);
+        setHasMore(more);
+        if (result?.total != null) setTotalProducts(Number(result.total));
         absorbCategories(incoming);
       }
     } catch (err) {
@@ -355,7 +388,7 @@ export default function HomePageMobile() {
     return () => { isMounted = false; };
   }, [loadBlock]);
 
-  /* ── Load the next +30 inline (infinite scroll batch) ── */
+  /* ── Load next +30 on scroll ── */
   const loadNextApiPage = useCallback(async () => {
     if (loadingRef.current || !hasMore) return;
     loadingRef.current = true;
@@ -367,7 +400,13 @@ export default function HomePageMobile() {
       const result = await fetchProductsPage(
         pageToFetch, PAGE_LIMIT, SORT_MODE, seedRef.current
       );
-      const incoming = Array.isArray(result.products) ? result.products : [];
+      const incoming = Array.isArray(result?.products)
+        ? result.products
+        : Array.isArray(result?.data)
+        ? result.data
+        : Array.isArray(result)
+        ? result
+        : [];
 
       if (incoming.length === 0) {
         setHasMore(false);
@@ -376,7 +415,6 @@ export default function HomePageMobile() {
         const addedNew = merged.length > productsRef.current.length;
 
         if (!addedNew) {
-          // Backend returned only duplicates: stop spinning, reveal Next Page
           setHasMore(false);
         } else {
           productsRef.current = merged;
@@ -384,11 +422,12 @@ export default function HomePageMobile() {
           absorbCategories(incoming);
           nextPageRef.current = pageToFetch + 1;
           setPagesLoaded((n) => n + 1);
-          setHasMore(incoming.length >= PAGE_LIMIT && Boolean(result.hasMore));
+          const more = checkHasMore(result, incoming.length, pageToFetch * PAGE_LIMIT);
+          setHasMore(more);
         }
       }
 
-      if (result.total != null) setTotalProducts(result.total);
+      if (result?.total != null) setTotalProducts(Number(result.total));
     } catch (err) {
       console.error('Failed to load more products:', err);
       setHasMore(false);
@@ -398,16 +437,18 @@ export default function HomePageMobile() {
     }
   }, [hasMore, absorbCategories]);
 
-  /* ── Infinite-scroll sentinel ── */
+  /* ── Infinite-scroll Sentinel Observer ── */
   useEffect(() => {
     const sentinel = sentinelRef.current;
     if (!sentinel || !canAutoLoad || loadingMore) return;
 
     const observer = new IntersectionObserver(
       (entries) => {
-        if (entries[0].isIntersecting) loadNextApiPage();
+        if (entries[0]?.isIntersecting) {
+          loadNextApiPage();
+        }
       },
-      { rootMargin: '300px', threshold: 0 }
+      { rootMargin: '350px', threshold: 0.01 }
     );
     observer.observe(sentinel);
     return () => observer.disconnect();
@@ -416,7 +457,7 @@ export default function HomePageMobile() {
   const scrollToTop = () => window.scrollTo({ top: 0, behavior: 'smooth' });
 
   const goNextPage = () => {
-    if (loadingRef.current || loadingMore || !hasMore) return;
+    if (loadingRef.current || loadingMore || !hasNextBlock) return;
     loadBlock(blockIndex + 1);
   };
 
@@ -452,12 +493,16 @@ export default function HomePageMobile() {
   };
 
   const sections = partitionAdminProductSections(products);
+  const catalogList =
+    Array.isArray(sections?.all) && sections.all.length > 0
+      ? sections.all
+      : products;
 
   const displayedCatalog =
     activeCategory === 'All'
-      ? sections.all
-      : sections.all.filter(
-          (p) => (p.category || p.category_name) === activeCategory
+      ? catalogList
+      : catalogList.filter(
+          (p) => (p?.category || p?.category_name) === activeCategory
         );
 
   const showPager =
@@ -497,129 +542,134 @@ export default function HomePageMobile() {
         onSearchClick={() => handleSearchNavigate()}
       />
 
-      <MobileHeroBanner />
+      {/* Promotional Banners & Carousels (shown on Page 1) */}
+      {blockIndex === 0 && (
+        <>
+          <MobileHeroBanner />
 
-      {(campaigns.length > 0 || sections.campaign.length > 0) && (
-        <MobileCampaignSpotlight
-          campaign={campaigns[0] || null}
-          products={sections.campaign}
-          onOpenVariantSheet={handleProductClick}
-        />
-      )}
+          {(campaigns.length > 0 || sections?.campaign?.length > 0) && (
+            <MobileCampaignSpotlight
+              campaign={campaigns[0] || null}
+              products={sections.campaign || []}
+              onOpenVariantSheet={handleProductClick}
+            />
+          )}
 
-      {/* ─── FLASH SALE ─── */}
-      {sections.flash.length > 0 && (
-        <div className="mdp-psec" style={sectionCardStyle}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-            <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-              <span style={{ color: '#ff6000', fontWeight: 900, fontSize: '1.05rem', letterSpacing: '-0.3px' }}>⚡ FLASH SALE</span>
-              <div style={{ display: 'flex', gap: 3, background: '#111', color: '#fff', padding: '3px 8px', borderRadius: 6, fontSize: '0.72rem', fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>
-                <span>{timeLeft.hours}</span>:<span>{timeLeft.minutes}</span>:<span>{timeLeft.seconds}</span>
+          {/* ─── FLASH SALE ─── */}
+          {sections?.flash?.length > 0 && (
+            <div className="mdp-psec" style={sectionCardStyle}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+                  <span style={{ color: '#ff6000', fontWeight: 900, fontSize: '1.05rem', letterSpacing: '-0.3px' }}>⚡ FLASH SALE</span>
+                  <div style={{ display: 'flex', gap: 3, background: '#111', color: '#fff', padding: '3px 8px', borderRadius: 6, fontSize: '0.72rem', fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>
+                    <span>{timeLeft.hours}</span>:<span>{timeLeft.minutes}</span>:<span>{timeLeft.seconds}</span>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => navigate(`${SEARCH_ROUTE}?filter=flash`)}
+                  style={seeAllBtnStyle}
+                >
+                  See All &gt;
+                </button>
+              </div>
+              <div style={hScrollStyle}>
+                {sections.flash.slice(0, 10).map((item) => {
+                  const id = item.id || item.product_id;
+                  const imgUrl = primaryImg(item.primaryImg || item.images || item.image_url, item);
+                  const price = item.price ?? item.selling_price ?? item.sale_price;
+                  const oldPrice = item.oldPrice ?? item.old_price ?? item.original_price ?? item.regular_price;
+                  const discount = calcDiscountPct(price, oldPrice);
+                  const title = item.title || item.name || 'Flash Deal';
+                  return (
+                    <div key={id} onClick={() => handleProductClick(item)} style={{ flex: '0 0 148px', width: 148, cursor: 'pointer', background: '#fff', borderRadius: 12, border: '1px solid #eef0f4', overflow: 'hidden', boxShadow: '0 2px 6px rgba(0,0,0,0.03)' }}>
+                      <div style={{ width: '100%', aspectRatio: '1/1', background: '#f8f9fc', position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 6, boxSizing: 'border-box' }}>
+                        <img src={imgUrl} alt={title} loading="lazy" style={{ maxWidth: '100%', maxHeight: '100%', width: 'auto', height: 'auto', objectFit: 'contain' }} />
+                        {discount > 0 && <span style={{ position: 'absolute', top: 6, left: 6, background: '#ff6000', color: '#fff', fontSize: '0.62rem', fontWeight: 900, padding: '2px 5px', borderRadius: 4 }}>-{discount}%</span>}
+                      </div>
+                      <div style={{ padding: '8px 10px' }}>
+                        <p style={{ fontSize: '0.75rem', fontWeight: 600, margin: '0 0 4px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: '#111' }}>{title}</p>
+                        <p style={{ fontSize: '0.85rem', fontWeight: 900, color: '#ff6000', margin: 0 }}>{formatPrice(price)}</p>
+                        {discount > 0 && <p style={{ fontSize: '0.68rem', color: '#999', textDecoration: 'line-through', margin: '2px 0 0' }}>{formatPrice(oldPrice)}</p>}
+                      </div>
+                    </div>
+                  );
+                })}
               </div>
             </div>
-            <button
-              type="button"
-              onClick={() => navigate(`${SEARCH_ROUTE}?filter=flash`)}
-              style={seeAllBtnStyle}
-            >
-              See All &gt;
-            </button>
-          </div>
-          <div style={hScrollStyle}>
-            {sections.flash.slice(0, 10).map((item) => {
-              const id = item.id || item.product_id;
-              const imgUrl = primaryImg(item.primaryImg || item.images || item.image_url, item);
-              const price = item.price ?? item.selling_price ?? item.sale_price;
-              const oldPrice = item.oldPrice ?? item.old_price ?? item.original_price ?? item.regular_price;
-              const discount = calcDiscountPct(price, oldPrice);
-              const title = item.title || item.name || 'Flash Deal';
-              return (
-                <div key={id} onClick={() => handleProductClick(item)} style={{ flex: '0 0 148px', width: 148, cursor: 'pointer', background: '#fff', borderRadius: 12, border: '1px solid #eef0f4', overflow: 'hidden', boxShadow: '0 2px 6px rgba(0,0,0,0.03)' }}>
-                  <div style={{ width: '100%', aspectRatio: '1/1', background: '#f8f9fc', position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 6, boxSizing: 'border-box' }}>
-                    <img src={imgUrl} alt={title} loading="lazy" style={{ maxWidth: '100%', maxHeight: '100%', width: 'auto', height: 'auto', objectFit: 'contain' }} />
-                    {discount > 0 && <span style={{ position: 'absolute', top: 6, left: 6, background: '#ff6000', color: '#fff', fontSize: '0.62rem', fontWeight: 900, padding: '2px 5px', borderRadius: 4 }}>-{discount}%</span>}
-                  </div>
-                  <div style={{ padding: '8px 10px' }}>
-                    <p style={{ fontSize: '0.75rem', fontWeight: 600, margin: '0 0 4px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: '#111' }}>{title}</p>
-                    <p style={{ fontSize: '0.85rem', fontWeight: 900, color: '#ff6000', margin: 0 }}>{formatPrice(price)}</p>
-                    {discount > 0 && <p style={{ fontSize: '0.68rem', color: '#999', textDecoration: 'line-through', margin: '2px 0 0' }}>{formatPrice(oldPrice)}</p>}
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
+          )}
+
+          {/* ─── SPONSORED ─── */}
+          {sections?.sponsored?.length > 0 && (
+            <div className="mdp-psec" style={sectionCardStyle}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                <span style={{ fontSize: '0.95rem', fontWeight: 800, color: '#111' }}>⭐ Sponsored Deals</span>
+                <button
+                  type="button"
+                  onClick={() => navigate(`${SEARCH_ROUTE}?filter=sponsored`)}
+                  style={seeAllBtnStyle}
+                >
+                  View All
+                </button>
+              </div>
+              <div style={hScrollStyle}>
+                {sections.sponsored.map((item) => {
+                  const id = item.id || item.product_id;
+                  const imgUrl = primaryImg(item.primaryImg || item.images || item.image_url, item);
+                  const price = item.price ?? item.selling_price ?? item.sale_price;
+                  return (
+                    <div key={id} onClick={() => handleProductClick(item)} style={{ flex: '0 0 148px', width: 148, background: '#fff', borderRadius: 12, border: '1px solid #eef0f4', overflow: 'hidden', cursor: 'pointer' }}>
+                      <div style={{ width: '100%', aspectRatio: '1/1', background: '#f8f9fc', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 6, boxSizing: 'border-box' }}>
+                        <img src={imgUrl} alt="" loading="lazy" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+                      </div>
+                      <div style={{ padding: '8px 10px' }}>
+                        <p style={{ fontSize: '0.75rem', fontWeight: 600, margin: '0 0 4px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#111' }}>{item.title || item.name}</p>
+                        <p style={{ fontSize: '0.85rem', fontWeight: 900, color: '#ff6000', margin: 0 }}>{formatPrice(price)}</p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+
+          {/* ─── TRENDING ─── */}
+          {sections?.trending?.length > 0 && (
+            <div className="mdp-psec" style={sectionCardStyle}>
+              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
+                <span style={{ fontSize: '0.95rem', fontWeight: 800, color: '#111' }}>🔥 Trending Now</span>
+                <button
+                  type="button"
+                  onClick={() => navigate(`${SEARCH_ROUTE}?filter=trending`)}
+                  style={seeAllBtnStyle}
+                >
+                  View All
+                </button>
+              </div>
+              <div style={hScrollStyle}>
+                {sections.trending.map((item) => {
+                  const id = item.id || item.product_id;
+                  const imgUrl = primaryImg(item.primaryImg || item.images || item.image_url, item);
+                  const price = item.price ?? item.selling_price ?? item.sale_price;
+                  return (
+                    <div key={id} onClick={() => handleProductClick(item)} style={{ flex: '0 0 148px', width: 148, background: '#fff', borderRadius: 12, border: '1px solid #eef0f4', overflow: 'hidden', cursor: 'pointer', boxShadow: '0 2px 6px rgba(0,0,0,0.03)' }}>
+                      <div style={{ width: '100%', aspectRatio: '1/1', background: '#f8f9fc', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 6, boxSizing: 'border-box' }}>
+                        <img src={imgUrl} alt="" loading="lazy" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
+                      </div>
+                      <div style={{ padding: '8px 10px' }}>
+                        <p style={{ fontSize: '0.75rem', fontWeight: 600, margin: '0 0 4px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#111' }}>{item.title || item.name}</p>
+                        <p style={{ fontSize: '0.85rem', fontWeight: 900, color: '#ff6000', margin: 0 }}>{formatPrice(price)}</p>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          )}
+        </>
       )}
 
-      {/* ─── SPONSORED ─── */}
-      {sections.sponsored?.length > 0 && (
-        <div className="mdp-psec" style={sectionCardStyle}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-            <span style={{ fontSize: '0.95rem', fontWeight: 800, color: '#111' }}>⭐ Sponsored Deals</span>
-            <button
-              type="button"
-              onClick={() => navigate(`${SEARCH_ROUTE}?filter=sponsored`)}
-              style={seeAllBtnStyle}
-            >
-              View All
-            </button>
-          </div>
-          <div style={hScrollStyle}>
-            {sections.sponsored.map((item) => {
-              const id = item.id || item.product_id;
-              const imgUrl = primaryImg(item.primaryImg || item.images || item.image_url, item);
-              const price = item.price ?? item.selling_price ?? item.sale_price;
-              return (
-                <div key={id} onClick={() => handleProductClick(item)} style={{ flex: '0 0 148px', width: 148, background: '#fff', borderRadius: 12, border: '1px solid #eef0f4', overflow: 'hidden', cursor: 'pointer' }}>
-                  <div style={{ width: '100%', aspectRatio: '1/1', background: '#f8f9fc', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 6, boxSizing: 'border-box' }}>
-                    <img src={imgUrl} alt="" loading="lazy" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
-                  </div>
-                  <div style={{ padding: '8px 10px' }}>
-                    <p style={{ fontSize: '0.75rem', fontWeight: 600, margin: '0 0 4px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#111' }}>{item.title || item.name}</p>
-                    <p style={{ fontSize: '0.85rem', fontWeight: 900, color: '#ff6000', margin: 0 }}>{formatPrice(price)}</p>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* ─── TRENDING ─── */}
-      {sections.trending.length > 0 && (
-        <div className="mdp-psec" style={sectionCardStyle}>
-          <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-            <span style={{ fontSize: '0.95rem', fontWeight: 800, color: '#111' }}>🔥 Trending Now</span>
-            <button
-              type="button"
-              onClick={() => navigate(`${SEARCH_ROUTE}?filter=trending`)}
-              style={seeAllBtnStyle}
-            >
-              View All
-            </button>
-          </div>
-          <div style={hScrollStyle}>
-            {sections.trending.map((item) => {
-              const id = item.id || item.product_id;
-              const imgUrl = primaryImg(item.primaryImg || item.images || item.image_url, item);
-              const price = item.price ?? item.selling_price ?? item.sale_price;
-              return (
-                <div key={id} onClick={() => handleProductClick(item)} style={{ flex: '0 0 148px', width: 148, background: '#fff', borderRadius: 12, border: '1px solid #eef0f4', overflow: 'hidden', cursor: 'pointer', boxShadow: '0 2px 6px rgba(0,0,0,0.03)' }}>
-                  <div style={{ width: '100%', aspectRatio: '1/1', background: '#f8f9fc', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 6, boxSizing: 'border-box' }}>
-                    <img src={imgUrl} alt="" loading="lazy" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
-                  </div>
-                  <div style={{ padding: '8px 10px' }}>
-                    <p style={{ fontSize: '0.75rem', fontWeight: 600, margin: '0 0 4px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#111' }}>{item.title || item.name}</p>
-                    <p style={{ fontSize: '0.85rem', fontWeight: 900, color: '#ff6000', margin: 0 }}>{formatPrice(price)}</p>
-                  </div>
-                </div>
-              );
-            })}
-          </div>
-        </div>
-      )}
-
-      {/* ─── CATALOG ─── */}
+      {/* ─── CATALOG SECTION ─── */}
       <div style={{ padding: '0 12px', marginTop: 16 }}>
         <h3 style={{ fontSize: '1rem', fontWeight: 900, margin: '0 0 12px', color: '#111' }}>
           {activeCategory === 'All' ? 'Explore Catalog' : activeCategory}
@@ -668,16 +718,16 @@ export default function HomePageMobile() {
         {/* Spinner during infinite scroll */}
         {loadingMore && <InlineSpinner />}
 
-        {/* Intersection sentinel */}
-        {!loading && canAutoLoad && !loadingMore && (
+        {/* Sentinel triggers batch 2 (+30) and batch 3 (+30) */}
+        {!loading && canAutoLoad && (
           <div
             ref={sentinelRef}
-            style={{ height: 1, width: '100%' }}
+            style={{ height: 24, width: '100%', pointerEvents: 'none' }}
             aria-hidden="true"
           />
         )}
 
-        {/* Block navigation: appears after 90 items (3 x 30) or end of items */}
+        {/* Pagination Controls (Appears after 30 + 30 + 30 = 90 items) */}
         {(showPager || showEmptyPager) && (
           <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '28px 0 12px' }}>
             <button
@@ -703,15 +753,15 @@ export default function HomePageMobile() {
             <button
               type="button"
               onClick={goNextPage}
-              disabled={!hasMore}
+              disabled={!hasNextBlock}
               style={{
                 ...pagerBtnBase,
                 flex: 1,
-                background: hasMore ? '#ff6000' : '#ddd',
+                background: hasNextBlock ? '#ff6000' : '#ddd',
                 color: '#fff',
                 border: 'none',
-                boxShadow: hasMore ? '0 4px 16px rgba(255,96,0,0.3)' : 'none',
-                cursor: hasMore ? 'pointer' : 'not-allowed',
+                boxShadow: hasNextBlock ? '0 4px 16px rgba(255,96,0,0.3)' : 'none',
+                cursor: hasNextBlock ? 'pointer' : 'not-allowed',
               }}
             >
               Next Page →
