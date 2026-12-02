@@ -53,7 +53,6 @@ function scanAuthSync() {
   let foundToken = null;
   let foundUser = null;
 
-  // 1. Direct key search
   for (const store of storages) {
     for (const k of TOKEN_KEYS) {
       try {
@@ -89,7 +88,6 @@ function scanAuthSync() {
     if (foundUser) break;
   }
 
-  // 2. Fallback: JWT scan
   if (!foundToken) {
     const jwtRegex = /ey[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/;
     for (const store of storages) {
@@ -110,7 +108,6 @@ function scanAuthSync() {
     }
   }
 
-  // 3. Fallback: Check document.cookie
   if (!foundToken && typeof document !== 'undefined' && document.cookie) {
     try {
       const match = document.cookie.match(/(?:^|;\s*)(?:token|jwt|access_token|buyer_token)=([^;]+)/);
@@ -151,8 +148,7 @@ const MobileTopBar = forwardRef(function MobileTopBar(
     onSelectCategory,
     onOpenDrawer,
     onSearchClick,
-    onCartClick,   // <── Added: Supports custom cart handlers / drawer triggers
-    onOpenCart,    // <── Fallback alias
+    onCartClick,
     cartCount = 0,
   },
   ref
@@ -232,15 +228,13 @@ const MobileTopBar = forwardRef(function MobileTopBar(
     }
   };
 
-  // Cart handler: Executes custom click handler if passed, otherwise navigates to /cart
+  // ✅ Fixed: Navigates to `/shop/cart` (matching MarketDetailHeader)
   const handleCartClick = (e) => {
     e?.preventDefault();
     if (typeof onCartClick === 'function') {
       onCartClick();
-    } else if (typeof onOpenCart === 'function') {
-      onOpenCart();
     } else {
-      navigate('/cart');
+      navigate('/shop/cart');
     }
   };
 
@@ -261,6 +255,7 @@ const MobileTopBar = forwardRef(function MobileTopBar(
   const finalCats = displayCats.includes('All') ? displayCats : ['All', ...displayCats];
 
   const initials = getUserInitials(authState.user);
+  const numericCartCount = Number(cartCount) || 0;
 
   return (
     <header className="mtb-header-sticky" ref={ref}>
@@ -321,7 +316,7 @@ const MobileTopBar = forwardRef(function MobileTopBar(
             type="button"
             className="mtb-icon-btn mtb-cart-btn"
             onClick={handleCartClick}
-            aria-label="Cart"
+            aria-label={`View cart with ${numericCartCount} items`}
             style={{ position: 'relative' }}
           >
             <svg
@@ -337,9 +332,31 @@ const MobileTopBar = forwardRef(function MobileTopBar(
               <circle cx="20" cy="21" r="1" />
               <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6" />
             </svg>
-            {cartCount > 0 && (
-              <span className="mtb-cart-badge">
-                {cartCount > 99 ? '99+' : cartCount}
+            {numericCartCount > 0 && (
+              <span
+                className="mtb-cart-badge"
+                style={{
+                  position: 'absolute',
+                  top: '-2px',
+                  right: '-2px',
+                  minWidth: '17px',
+                  height: '17px',
+                  padding: '0 4px',
+                  borderRadius: '999px',
+                  background: 'var(--o, #ff6000)',
+                  color: '#fff',
+                  fontSize: '10px',
+                  fontWeight: '800',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  lineHeight: 1,
+                  border: '1.5px solid #fff',
+                  boxSizing: 'border-box',
+                  pointerEvents: 'none', // Prevents badge from swallowing click events
+                }}
+              >
+                {numericCartCount > 99 ? '99+' : numericCartCount}
               </span>
             )}
           </button>
