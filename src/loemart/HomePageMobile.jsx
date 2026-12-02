@@ -1,4 +1,4 @@
-import React, { useState, useEffect, useRef, useCallback } from 'react';
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
 import { useNavigate } from 'react-router-dom';
 import MobileTopBar from '../loemart/mobile/MobileTopBar';
 import MobileHeroBanner from '../loemart/mobile/MobileHeroBanner';
@@ -9,87 +9,44 @@ import FloatingCartButton from '../components/FloatingCartButton';
 import Footer from '../components/Footer';
 import BottomNav from '../components/BottomNav';
 import AuthLoader from '../components/AuthLoader';
+import { usePagedCatalog } from '../hooks/usePagedCatalog';
 import {
   formatPrice,
   calcDiscountPct,
   primaryImg,
   getProductPath,
   fetchCategories,
+  fetchCampaigns,
   getMidnightWATTimeLeft,
   partitionAdminProductSections,
-  fetchProductsPage,
-  fetchCampaigns,
 } from '../loemart/mobile/mobileHelpers';
 import '../styles/Minimart.css';
 
-/* ══════════════════════════════════════════════════════════
-   PAGINATION CONFIG: 30 + 30 + 30 = 90 per page block
-══════════════════════════════════════════════════════════ */
-const PAGE_LIMIT = 30;
-const PAGES_PER_BLOCK = 3;
-const BLOCK_SIZE = PAGE_LIMIT * PAGES_PER_BLOCK;
-const SORT_MODE = 'random';
 const SEARCH_ROUTE = '/m/search';
+const BRAND = '#ff6000';
 
-const makeSeed = () =>
-  Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+const productKey = (p) =>
+  String(p?.id ?? p?.product_id ?? p?._id ?? p?.slug ?? '');
 
-const productKey = (p) => String(p?.id ?? p?.product_id ?? '');
+const productTitle = (p, fallback = 'Product') => p?.title || p?.name || fallback;
+const productPrice = (p) => p?.price ?? p?.selling_price ?? p?.sale_price;
+const productOldPrice = (p) =>
+  p?.oldPrice ?? p?.old_price ?? p?.original_price ?? p?.regular_price;
 
-function mergeUnique(prev, incoming) {
-  const seen = new Set(prev.map(productKey));
-  const out = [...prev];
-  for (const item of incoming) {
-    const k = productKey(item);
-    if (!k || seen.has(k)) continue;
-    seen.add(k);
-    out.push(item);
-  }
-  return out;
-}
-
-/**
- * Robust check to determine if more items exist on the server
- */
-function checkHasMore(result, incomingLength, currentTotalLoaded) {
-  if (incomingLength === 0 || incomingLength < PAGE_LIMIT) return false;
-  if (result && typeof result.hasMore === 'boolean') return result.hasMore;
-  if (result && typeof result.has_more === 'boolean') return result.has_more;
-
-  const total =
-    result?.total ??
-    result?.totalProducts ??
-    result?.total_count ??
-    result?.count ??
-    result?.meta?.total;
-
-  if (total != null && !isNaN(Number(total))) {
-    return currentTotalLoaded < Number(total);
-  }
-
-  return incomingLength >= PAGE_LIMIT;
-}
-
-function getAuthToken() {
-  const keys = [
-    'token', 'buyer_token', 'auth_token', 'access_token',
-    'lm_token', 'lm-token', 'jwt',
-  ];
+/* ───────────────────────── cart badge ───────────────────────── */
+function readAuthToken() {
+  const keys = ['token', 'buyer_token', 'auth_token', 'access_token', 'lm_token', 'lm-token', 'jwt'];
   for (const k of keys) {
-    const val = localStorage.getItem(k) || sessionStorage.getItem(k);
-    if (val) return val;
+    const v = localStorage.getItem(k) || sessionStorage.getItem(k);
+    if (v) return v;
   }
   try {
-    const rawUser =
-      localStorage.getItem('user') || localStorage.getItem('buyer');
-    if (rawUser) {
-      const parsed = JSON.parse(rawUser);
-      if (parsed.token || parsed.accessToken) {
-        return parsed.token || parsed.accessToken;
-      }
-    }
-  } catch { /* ignore */ }
-  return null;
+    const raw = localStorage.getItem('user') || localStorage.getItem('buyer');
+    const user = raw ? JSON.parse(raw) : null;
+    return user?.token || user?.accessToken || null;
+  } catch {
+    return null;
+  }
 }
 
 function useCartCount() {
@@ -97,33 +54,25 @@ function useCartCount() {
 
   const refreshCart = useCallback(async () => {
     try {
-      const token = getAuthToken();
+      const token = readAuthToken();
       const headers = { 'Content-Type': 'application/json' };
-      if (token) headers['Authorization'] = `Bearer ${token}`;
+      if (token) headers.Authorization = `Bearer ${token}`;
 
       const res = await fetch('/api/cart', { headers, credentials: 'include' });
-
       if (res.ok) {
         const json = await res.json();
-        const payload = json?.data?.data || json?.data || {};
+        const cart = json?.data?.data || json?.data || {};
         const total =
-          payload.total_qty ??
-          payload.item_count ??
-          (Array.isArray(payload.items) ? payload.items.length : 0);
+          cart.total_qty ??
+          cart.item_count ??
+          (Array.isArray(cart.items) ? cart.items.length : 0);
         setCount(Number(total) || 0);
         return;
       }
-
-      const guestCartRaw =
-        localStorage.getItem('lm-cart') || localStorage.getItem('cart');
-      if (guestCartRaw) {
-        const guestParsed = JSON.parse(guestCartRaw);
-        if (Array.isArray(guestParsed)) {
-          setCount(guestParsed.length);
-          return;
-        }
-      }
-      setCount(0);
+      const guest = JSON.parse(
+        localStorage.getItem('lm-cart') || localStorage.getItem('cart') || '[]'
+      );
+      setCount(Array.isArray(guest) ? guest.length : 0);
     } catch {
       setCount(0);
     }
@@ -131,59 +80,46 @@ function useCartCount() {
 
   useEffect(() => {
     refreshCart();
-    window.addEventListener('cart-updated', refreshCart);
-    window.addEventListener('storage', refreshCart);
-    window.addEventListener('focus', refreshCart);
-    return () => {
-      window.removeEventListener('cart-updated', refreshCart);
-      window.removeEventListener('storage', refreshCart);
-      window.removeEventListener('focus', refreshCart);
-    };
+    const events = ['cart-updated', 'storage', 'focus'];
+    events.forEach((e) => window.addEventListener(e, refreshCart));
+    return () => events.forEach((e) => window.removeEventListener(e, refreshCart));
   }, [refreshCart]);
 
   return { count, refreshCart };
 }
 
-function InlineSpinner({ label = 'Loading more products…' }) {
+/* ───────────────────────── small pieces ───────────────────────── */
+function Spinner({ label }) {
   return (
     <div
-      style={{
-        display: 'flex',
-        flexDirection: 'column',
-        justifyContent: 'center',
-        alignItems: 'center',
-        padding: '24px 0',
-        minHeight: 80,
-        gap: 10,
-      }}
       role="status"
+      style={{ display: 'flex', flexDirection: 'column', alignItems: 'center', gap: 10, padding: '24px 0' }}
     >
       <div
         style={{
-          width: 30,
-          height: 30,
+          width: 32,
+          height: 32,
           border: '3px solid #e9ecef',
-          borderTop: '3px solid #ff6000',
+          borderTopColor: BRAND,
           borderRadius: '50%',
-          animation: 'lm-auth-spin .7s linear infinite',
+          animation: 'lm-spin .7s linear infinite',
         }}
       />
-      <span style={{ color: '#888', fontSize: '0.82rem', fontWeight: 600 }}>
-        {label}
-      </span>
+      {label && (
+        <span style={{ color: '#888', fontSize: '0.82rem', fontWeight: 600 }}>{label}</span>
+      )}
     </div>
   );
 }
 
-const sectionCardStyle = {
+const railBox = {
   margin: 12,
   padding: 14,
   background: '#fff',
   borderRadius: 14,
   boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
 };
-
-const hScrollStyle = {
+const railScroll = {
   display: 'flex',
   gap: 10,
   overflowX: 'auto',
@@ -191,336 +127,264 @@ const hScrollStyle = {
   scrollbarWidth: 'none',
   WebkitOverflowScrolling: 'touch',
 };
-
-const seeAllBtnStyle = {
+const linkBtn = {
   background: 'none',
   border: 'none',
-  color: '#ff6000',
+  color: BRAND,
   fontWeight: 800,
   fontSize: '0.8rem',
   cursor: 'pointer',
 };
 
+/** One horizontal rail used for flash sale, sponsored and trending. */
+function ProductRail({ title, headerExtra, linkLabel, onViewAll, items, onOpen, showDiscount }) {
+  if (!items.length) return null;
+
+  return (
+    <section className="mdp-psec" style={railBox}>
+      <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          <span style={{ fontSize: '0.98rem', fontWeight: 800, color: '#111' }}>{title}</span>
+          {headerExtra}
+        </div>
+        <button type="button" onClick={onViewAll} style={linkBtn}>
+          {linkLabel}
+        </button>
+      </div>
+
+      <div style={railScroll}>
+        {items.map((item) => {
+          const price = productPrice(item);
+          const oldPrice = productOldPrice(item);
+          const discount = showDiscount ? calcDiscountPct(price, oldPrice) : 0;
+          const name = productTitle(item);
+
+          return (
+            <div
+              key={productKey(item)}
+              onClick={() => onOpen(item)}
+              style={{
+                flex: '0 0 148px',
+                width: 148,
+                cursor: 'pointer',
+                background: '#fff',
+                borderRadius: 12,
+                border: '1px solid #eef0f4',
+                overflow: 'hidden',
+              }}
+            >
+              <div
+                style={{
+                  position: 'relative',
+                  width: '100%',
+                  aspectRatio: '1 / 1',
+                  background: '#f8f9fc',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: 6,
+                  boxSizing: 'border-box',
+                }}
+              >
+                <img
+                  src={primaryImg(item.primaryImg || item.images || item.image_url, item)}
+                  alt={name}
+                  loading="lazy"
+                  style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
+                />
+                {discount > 0 && (
+                  <span
+                    style={{
+                      position: 'absolute',
+                      top: 6,
+                      left: 6,
+                      background: BRAND,
+                      color: '#fff',
+                      fontSize: '0.62rem',
+                      fontWeight: 900,
+                      padding: '2px 5px',
+                      borderRadius: 4,
+                    }}
+                  >
+                    -{discount}%
+                  </span>
+                )}
+              </div>
+              <div style={{ padding: '8px 10px' }}>
+                <p style={{ fontSize: '0.75rem', fontWeight: 600, margin: '0 0 4px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#111' }}>
+                  {name}
+                </p>
+                <p style={{ fontSize: '0.85rem', fontWeight: 900, color: BRAND, margin: 0 }}>
+                  {formatPrice(price)}
+                </p>
+                {discount > 0 && (
+                  <p style={{ fontSize: '0.68rem', color: '#999', textDecoration: 'line-through', margin: '2px 0 0' }}>
+                    {formatPrice(oldPrice)}
+                  </p>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+/** "← Previous   Page 2 of 5   Next Page →" */
+function PagerBar({ page, totalPages, canPrev, canNext, onPrev, onNext }) {
+  const base = {
+    flex: 1,
+    borderRadius: 12,
+    padding: '13px 20px',
+    fontWeight: 900,
+    fontSize: '0.9rem',
+    transition: 'all .2s ease',
+  };
+  return (
+    <div style={{ display: 'flex', alignItems: 'center', gap: 10, padding: '28px 0 12px' }}>
+      <button
+        type="button"
+        onClick={onPrev}
+        disabled={!canPrev}
+        style={{
+          ...base,
+          background: '#fff',
+          color: canPrev ? BRAND : '#bbb',
+          border: `2px solid ${canPrev ? BRAND : '#e5e5e5'}`,
+          cursor: canPrev ? 'pointer' : 'not-allowed',
+        }}
+      >
+        ← Previous
+      </button>
+
+      <span style={{ fontSize: '0.8rem', fontWeight: 800, color: '#555', minWidth: 70, textAlign: 'center' }}>
+        Page {page}{totalPages ? ` of ${totalPages}` : ''}
+      </span>
+
+      <button
+        type="button"
+        onClick={onNext}
+        disabled={!canNext}
+        style={{
+          ...base,
+          background: canNext ? BRAND : '#ddd',
+          color: '#fff',
+          border: 'none',
+          boxShadow: canNext ? '0 4px 16px rgba(255,96,0,0.3)' : 'none',
+          cursor: canNext ? 'pointer' : 'not-allowed',
+        }}
+      >
+        Next Page →
+      </button>
+    </div>
+  );
+}
+
+/* ───────────────────────── page ───────────────────────── */
 export default function HomePageMobile() {
   const navigate = useNavigate();
   const { count: cartCount, refreshCart } = useCartCount();
 
-  const [products, setProducts] = useState([]);
+  // 30 → 60 → 90, then the pager bar. All paging lives in this hook.
+  const catalog = usePagedCatalog({ sort: 'newest' });
+
   const [campaigns, setCampaigns] = useState([]);
-  const [categories, setCategories] = useState([]);
+  const [apiCategories, setApiCategories] = useState([]);
   const [activeCategory, setActiveCategory] = useState('All');
-  const [loading, setLoading] = useState(true);
-  const [initialLoaded, setInitialLoaded] = useState(false);
-  const [timeLeft, setTimeLeft] = useState({
-    hours: '00', minutes: '00', seconds: '00',
-  });
-
-  const [blockIndex, setBlockIndex] = useState(0);
-  const [totalProducts, setTotalProducts] = useState(null);
-  const [pagesLoaded, setPagesLoaded] = useState(0); // 1 = 30 items, 2 = 60 items, 3 = 90 items
-  const [hasMore, setHasMore] = useState(true);
-  const [loadingMore, setLoadingMore] = useState(false);
+  const [timeLeft, setTimeLeft] = useState(getMidnightWATTimeLeft);
   const [showScrollTop, setShowScrollTop] = useState(false);
-
-  const nextPageRef = useRef(1);
-  const seedRef = useRef(makeSeed());
-  const loadingRef = useRef(false);
-  const sentinelRef = useRef(null);
-  const blocksCacheRef = useRef({});
-  const apiCategoriesRef = useRef(false);
-  const productsRef = useRef([]);
 
   const headerRef = useRef(null);
   const [headerHeight, setHeaderHeight] = useState(160);
 
-  const [selectedProductForVariant, setSelectedProductForVariant] = useState(null);
-  const [isVariantSheetOpen, setIsVariantSheetOpen] = useState(false);
+  const [variantProduct, setVariantProduct] = useState(null);
+  const [variantOpen, setVariantOpen] = useState(false);
 
-  // Auto-loads batch 2 and batch 3, then stops at 90 items
-  const canAutoLoad =
-    hasMore && pagesLoaded > 0 && pagesLoaded < PAGES_PER_BLOCK && !loading;
-
-  const blockEnded = pagesLoaded >= PAGES_PER_BLOCK || !hasMore;
-  const totalBlocks =
-    totalProducts != null && totalProducts > 0
-      ? Math.max(1, Math.ceil(totalProducts / BLOCK_SIZE))
-      : null;
-
-  const hasNextBlock =
-    totalBlocks != null ? blockIndex + 1 < totalBlocks : hasMore;
-
+  // campaigns + categories (once)
   useEffect(() => {
-    productsRef.current = products;
-  }, [products]);
+    let alive = true;
+    Promise.all([
+      fetchCampaigns().catch(() => []),
+      fetchCategories().catch(() => []),
+    ]).then(([camps, cats]) => {
+      if (!alive) return;
+      setCampaigns(Array.isArray(camps) ? camps : []);
+      setApiCategories(Array.isArray(cats) ? cats : []);
+    });
+    return () => { alive = false; };
+  }, []);
 
+  // flash-sale countdown
   useEffect(() => {
-    const el = headerRef.current;
-    if (!el) return;
-    const measure = () => {
-      const h = el.offsetHeight;
-      if (h > 0) setHeaderHeight(h);
-    };
-    measure();
-    const ro = new ResizeObserver(measure);
-    ro.observe(el);
-    window.addEventListener('resize', measure);
-    window.addEventListener('orientationchange', measure);
-    return () => {
-      ro.disconnect();
-      window.removeEventListener('resize', measure);
-      window.removeEventListener('orientationchange', measure);
-    };
-  }, [initialLoaded]);
-
-  useEffect(() => {
-    const tick = () => setTimeLeft(getMidnightWATTimeLeft());
-    tick();
-    const id = setInterval(tick, 1000);
+    const id = setInterval(() => setTimeLeft(getMidnightWATTimeLeft()), 1000);
     return () => clearInterval(id);
   }, []);
 
+  // scroll-to-top visibility
   useEffect(() => {
     const onScroll = () => setShowScrollTop(window.scrollY > 500);
     window.addEventListener('scroll', onScroll, { passive: true });
     return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  // Cache visited blocks so "Previous" is instant
+  // keep content below the fixed top bar
   useEffect(() => {
-    if (loading) return;
-    blocksCacheRef.current[blockIndex] = {
-      products,
-      pagesLoaded,
-      hasMore,
-      nextPage: nextPageRef.current,
-    };
-  }, [products, pagesLoaded, hasMore, loading, blockIndex]);
+    const el = headerRef.current;
+    if (!el) return;
+    const measure = () => el.offsetHeight > 0 && setHeaderHeight(el.offsetHeight);
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [catalog.loaded]);
 
-  const absorbCategories = useCallback((items) => {
-    if (apiCategoriesRef.current) return;
-    const found = items
-      .map((p) => p.category || p.category_name)
-      .filter(Boolean);
-    if (!found.length) return;
-    setCategories((prev) => Array.from(new Set([...prev, ...found])));
-  }, []);
+  const sections = useMemo(
+    () => partitionAdminProductSections(catalog.items),
+    [catalog.items]
+  );
 
-  /* ── Load a full block (Starts with first 30 items) ── */
-  const loadBlock = useCallback(async (b) => {
-    window.scrollTo({ top: 0, behavior: 'auto' });
-    setBlockIndex(b);
+  // prefer the API's category list; otherwise learn them from loaded products
+  const categories = useMemo(() => {
+    if (apiCategories.length) return apiCategories;
+    const found = catalog.items.map((p) => p.category || p.category_name).filter(Boolean);
+    return Array.from(new Set(found));
+  }, [apiCategories, catalog.items]);
 
-    const cached = blocksCacheRef.current[b];
-    if (cached && cached.products.length > 0) {
-      setProducts(cached.products);
-      setPagesLoaded(cached.pagesLoaded);
-      setHasMore(cached.hasMore);
-      nextPageRef.current = cached.nextPage;
-      setLoading(false);
-      loadingRef.current = false;
-      return;
-    }
+  const visibleItems = useMemo(
+    () =>
+      activeCategory === 'All'
+        ? sections.all
+        : sections.all.filter((p) => (p.category || p.category_name) === activeCategory),
+    [sections.all, activeCategory]
+  );
 
-    setProducts([]);
-    setPagesLoaded(0);
-    setHasMore(true);
-    setLoading(true);
-    loadingRef.current = true;
-
-    const firstApiPage = b * PAGES_PER_BLOCK + 1;
-    nextPageRef.current = firstApiPage;
-
-    try {
-      const result = await fetchProductsPage(
-        firstApiPage, PAGE_LIMIT, SORT_MODE, seedRef.current
-      );
-      const incoming = Array.isArray(result?.products)
-        ? result.products
-        : Array.isArray(result?.data)
-        ? result.data
-        : Array.isArray(result)
-        ? result
-        : [];
-
-      if (incoming.length === 0) {
-        setProducts([]);
-        setPagesLoaded(0);
-        setHasMore(false);
+  const openProduct = useCallback(
+    (item) => {
+      let variants = item?.variants || [];
+      if (typeof variants === 'string') {
+        try { variants = JSON.parse(variants); } catch { variants = []; }
+      }
+      if (Array.isArray(variants) && variants.length > 1) {
+        setVariantProduct(item);
+        setVariantOpen(true);
       } else {
-        const unique = mergeUnique([], incoming);
-        setProducts(unique);
-        nextPageRef.current = firstApiPage + 1;
-        setPagesLoaded(1);
-        const more = checkHasMore(result, incoming.length, firstApiPage * PAGE_LIMIT);
-        setHasMore(more);
-        if (result?.total != null) setTotalProducts(Number(result.total));
-        absorbCategories(incoming);
+        navigate(getProductPath(item));
       }
-    } catch (err) {
-      console.error('Failed to load products block:', err);
-      setHasMore(false);
-    } finally {
-      loadingRef.current = false;
-      setLoading(false);
-      setInitialLoaded(true);
-    }
-  }, [absorbCategories]);
+    },
+    [navigate]
+  );
 
-  /* ── Initial mount ── */
-  useEffect(() => {
-    let isMounted = true;
+  const goSearch = (query = '') =>
+    navigate(query ? `${SEARCH_ROUTE}?q=${encodeURIComponent(query)}` : SEARCH_ROUTE);
 
-    (async () => {
-      const [rawCampaigns, apiCategories] = await Promise.all([
-        fetchCampaigns().catch(() => []),
-        fetchCategories().catch(() => []),
-      ]);
-      if (!isMounted) return;
-      setCampaigns(Array.isArray(rawCampaigns) ? rawCampaigns : []);
-      if (apiCategories.length > 0) {
-        apiCategoriesRef.current = true;
-        setCategories(apiCategories);
-      }
-    })();
+  const goFilter = (name) => () => navigate(`${SEARCH_ROUTE}?filter=${name}`);
 
-    loadBlock(0);
+  if (!catalog.loaded) return <AuthLoader />;
 
-    return () => { isMounted = false; };
-  }, [loadBlock]);
-
-  /* ── Load next +30 on scroll ── */
-  const loadNextApiPage = useCallback(async () => {
-    if (loadingRef.current || !hasMore) return;
-    loadingRef.current = true;
-    setLoadingMore(true);
-
-    const pageToFetch = nextPageRef.current;
-
-    try {
-      const result = await fetchProductsPage(
-        pageToFetch, PAGE_LIMIT, SORT_MODE, seedRef.current
-      );
-      const incoming = Array.isArray(result?.products)
-        ? result.products
-        : Array.isArray(result?.data)
-        ? result.data
-        : Array.isArray(result)
-        ? result
-        : [];
-
-      if (incoming.length === 0) {
-        setHasMore(false);
-      } else {
-        const merged = mergeUnique(productsRef.current, incoming);
-        const addedNew = merged.length > productsRef.current.length;
-
-        if (!addedNew) {
-          setHasMore(false);
-        } else {
-          productsRef.current = merged;
-          setProducts(merged);
-          absorbCategories(incoming);
-          nextPageRef.current = pageToFetch + 1;
-          setPagesLoaded((n) => n + 1);
-          const more = checkHasMore(result, incoming.length, pageToFetch * PAGE_LIMIT);
-          setHasMore(more);
-        }
-      }
-
-      if (result?.total != null) setTotalProducts(Number(result.total));
-    } catch (err) {
-      console.error('Failed to load more products:', err);
-      setHasMore(false);
-    } finally {
-      setLoadingMore(false);
-      loadingRef.current = false;
-    }
-  }, [hasMore, absorbCategories]);
-
-  /* ── Infinite-scroll Sentinel Observer ── */
-  useEffect(() => {
-    const sentinel = sentinelRef.current;
-    if (!sentinel || !canAutoLoad || loadingMore) return;
-
-    const observer = new IntersectionObserver(
-      (entries) => {
-        if (entries[0]?.isIntersecting) {
-          loadNextApiPage();
-        }
-      },
-      { rootMargin: '350px', threshold: 0.01 }
-    );
-    observer.observe(sentinel);
-    return () => observer.disconnect();
-  }, [loadNextApiPage, canAutoLoad, loadingMore]);
-
-  const scrollToTop = () => window.scrollTo({ top: 0, behavior: 'smooth' });
-
-  const goNextPage = () => {
-    if (loadingRef.current || loadingMore || !hasNextBlock) return;
-    loadBlock(blockIndex + 1);
-  };
-
-  const goPrevPage = () => {
-    if (loadingRef.current || loadingMore || blockIndex === 0) return;
-    loadBlock(blockIndex - 1);
-  };
-
-  const handleCategorySelect = (catName) => {
-    setActiveCategory(catName === 'All' ? 'All' : catName);
-  };
-
-  const handleProductClick = (item) => {
-    let variants = item?.variants || [];
-    if (typeof variants === 'string') {
-      try { variants = JSON.parse(variants); } catch { variants = []; }
-    }
-    if (Array.isArray(variants) && variants.length > 1) {
-      setSelectedProductForVariant(item);
-      setIsVariantSheetOpen(true);
-    } else {
-      navigate(getProductPath(item));
-    }
-  };
-
-  const handleFloatingCartClick = () => navigate('/cart');
-
-  const handleSearchNavigate = (initialQuery = '') => {
-    const target = initialQuery
-      ? `${SEARCH_ROUTE}?q=${encodeURIComponent(initialQuery)}`
-      : SEARCH_ROUTE;
-    navigate(target);
-  };
-
-  const sections = partitionAdminProductSections(products);
-  const catalogList =
-    Array.isArray(sections?.all) && sections.all.length > 0
-      ? sections.all
-      : products;
-
-  const displayedCatalog =
-    activeCategory === 'All'
-      ? catalogList
-      : catalogList.filter(
-          (p) => (p?.category || p?.category_name) === activeCategory
-        );
-
-  const showPager =
-    !loading && !loadingMore && products.length > 0 && blockEnded;
-
-  const showEmptyPager =
-    !loading && !loadingMore && products.length === 0 && blockIndex > 0;
-
-  const pagerBtnBase = {
-    borderRadius: 12,
-    padding: '13px 20px',
-    fontWeight: 900,
-    fontSize: '0.9rem',
-    cursor: 'pointer',
-    transition: 'all 0.2s ease',
-  };
-
-  if (!initialLoaded) return <AuthLoader />;
+  const firstLoadOfPage = catalog.busy && catalog.items.length === 0;
+  const loadingMore = catalog.busy && catalog.items.length > 0;
+  const pageIsEmpty = !catalog.busy && catalog.items.length === 0;
 
   return (
     <div
@@ -529,7 +393,7 @@ export default function HomePageMobile() {
         minHeight: '100vh',
         backgroundColor: '#f5f5f7',
         paddingTop: headerHeight,
-        paddingBottom: '80px',
+        paddingBottom: 80,
         overflowX: 'clip',
       }}
     >
@@ -537,275 +401,162 @@ export default function HomePageMobile() {
         ref={headerRef}
         categories={categories}
         activeCategory={activeCategory}
-        onSelectCategory={handleCategorySelect}
+        onSelectCategory={setActiveCategory}
         cartCount={cartCount}
-        onSearchClick={() => handleSearchNavigate()}
+        onSearchClick={() => goSearch()}
       />
 
-      {/* Promotional Banners & Carousels (shown on Page 1) */}
-      {blockIndex === 0 && (
-        <>
-          <MobileHeroBanner />
+      <MobileHeroBanner />
 
-          {(campaigns.length > 0 || sections?.campaign?.length > 0) && (
-            <MobileCampaignSpotlight
-              campaign={campaigns[0] || null}
-              products={sections.campaign || []}
-              onOpenVariantSheet={handleProductClick}
-            />
-          )}
-
-          {/* ─── FLASH SALE ─── */}
-          {sections?.flash?.length > 0 && (
-            <div className="mdp-psec" style={sectionCardStyle}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 12 }}>
-                <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
-                  <span style={{ color: '#ff6000', fontWeight: 900, fontSize: '1.05rem', letterSpacing: '-0.3px' }}>⚡ FLASH SALE</span>
-                  <div style={{ display: 'flex', gap: 3, background: '#111', color: '#fff', padding: '3px 8px', borderRadius: 6, fontSize: '0.72rem', fontWeight: 800, fontVariantNumeric: 'tabular-nums' }}>
-                    <span>{timeLeft.hours}</span>:<span>{timeLeft.minutes}</span>:<span>{timeLeft.seconds}</span>
-                  </div>
-                </div>
-                <button
-                  type="button"
-                  onClick={() => navigate(`${SEARCH_ROUTE}?filter=flash`)}
-                  style={seeAllBtnStyle}
-                >
-                  See All &gt;
-                </button>
-              </div>
-              <div style={hScrollStyle}>
-                {sections.flash.slice(0, 10).map((item) => {
-                  const id = item.id || item.product_id;
-                  const imgUrl = primaryImg(item.primaryImg || item.images || item.image_url, item);
-                  const price = item.price ?? item.selling_price ?? item.sale_price;
-                  const oldPrice = item.oldPrice ?? item.old_price ?? item.original_price ?? item.regular_price;
-                  const discount = calcDiscountPct(price, oldPrice);
-                  const title = item.title || item.name || 'Flash Deal';
-                  return (
-                    <div key={id} onClick={() => handleProductClick(item)} style={{ flex: '0 0 148px', width: 148, cursor: 'pointer', background: '#fff', borderRadius: 12, border: '1px solid #eef0f4', overflow: 'hidden', boxShadow: '0 2px 6px rgba(0,0,0,0.03)' }}>
-                      <div style={{ width: '100%', aspectRatio: '1/1', background: '#f8f9fc', position: 'relative', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 6, boxSizing: 'border-box' }}>
-                        <img src={imgUrl} alt={title} loading="lazy" style={{ maxWidth: '100%', maxHeight: '100%', width: 'auto', height: 'auto', objectFit: 'contain' }} />
-                        {discount > 0 && <span style={{ position: 'absolute', top: 6, left: 6, background: '#ff6000', color: '#fff', fontSize: '0.62rem', fontWeight: 900, padding: '2px 5px', borderRadius: 4 }}>-{discount}%</span>}
-                      </div>
-                      <div style={{ padding: '8px 10px' }}>
-                        <p style={{ fontSize: '0.75rem', fontWeight: 600, margin: '0 0 4px', whiteSpace: 'nowrap', overflow: 'hidden', textOverflow: 'ellipsis', color: '#111' }}>{title}</p>
-                        <p style={{ fontSize: '0.85rem', fontWeight: 900, color: '#ff6000', margin: 0 }}>{formatPrice(price)}</p>
-                        {discount > 0 && <p style={{ fontSize: '0.68rem', color: '#999', textDecoration: 'line-through', margin: '2px 0 0' }}>{formatPrice(oldPrice)}</p>}
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* ─── SPONSORED ─── */}
-          {sections?.sponsored?.length > 0 && (
-            <div className="mdp-psec" style={sectionCardStyle}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                <span style={{ fontSize: '0.95rem', fontWeight: 800, color: '#111' }}>⭐ Sponsored Deals</span>
-                <button
-                  type="button"
-                  onClick={() => navigate(`${SEARCH_ROUTE}?filter=sponsored`)}
-                  style={seeAllBtnStyle}
-                >
-                  View All
-                </button>
-              </div>
-              <div style={hScrollStyle}>
-                {sections.sponsored.map((item) => {
-                  const id = item.id || item.product_id;
-                  const imgUrl = primaryImg(item.primaryImg || item.images || item.image_url, item);
-                  const price = item.price ?? item.selling_price ?? item.sale_price;
-                  return (
-                    <div key={id} onClick={() => handleProductClick(item)} style={{ flex: '0 0 148px', width: 148, background: '#fff', borderRadius: 12, border: '1px solid #eef0f4', overflow: 'hidden', cursor: 'pointer' }}>
-                      <div style={{ width: '100%', aspectRatio: '1/1', background: '#f8f9fc', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 6, boxSizing: 'border-box' }}>
-                        <img src={imgUrl} alt="" loading="lazy" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
-                      </div>
-                      <div style={{ padding: '8px 10px' }}>
-                        <p style={{ fontSize: '0.75rem', fontWeight: 600, margin: '0 0 4px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#111' }}>{item.title || item.name}</p>
-                        <p style={{ fontSize: '0.85rem', fontWeight: 900, color: '#ff6000', margin: 0 }}>{formatPrice(price)}</p>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-
-          {/* ─── TRENDING ─── */}
-          {sections?.trending?.length > 0 && (
-            <div className="mdp-psec" style={sectionCardStyle}>
-              <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'center', marginBottom: 10 }}>
-                <span style={{ fontSize: '0.95rem', fontWeight: 800, color: '#111' }}>🔥 Trending Now</span>
-                <button
-                  type="button"
-                  onClick={() => navigate(`${SEARCH_ROUTE}?filter=trending`)}
-                  style={seeAllBtnStyle}
-                >
-                  View All
-                </button>
-              </div>
-              <div style={hScrollStyle}>
-                {sections.trending.map((item) => {
-                  const id = item.id || item.product_id;
-                  const imgUrl = primaryImg(item.primaryImg || item.images || item.image_url, item);
-                  const price = item.price ?? item.selling_price ?? item.sale_price;
-                  return (
-                    <div key={id} onClick={() => handleProductClick(item)} style={{ flex: '0 0 148px', width: 148, background: '#fff', borderRadius: 12, border: '1px solid #eef0f4', overflow: 'hidden', cursor: 'pointer', boxShadow: '0 2px 6px rgba(0,0,0,0.03)' }}>
-                      <div style={{ width: '100%', aspectRatio: '1/1', background: '#f8f9fc', display: 'flex', alignItems: 'center', justifyContent: 'center', padding: 6, boxSizing: 'border-box' }}>
-                        <img src={imgUrl} alt="" loading="lazy" style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }} />
-                      </div>
-                      <div style={{ padding: '8px 10px' }}>
-                        <p style={{ fontSize: '0.75rem', fontWeight: 600, margin: '0 0 4px', overflow: 'hidden', textOverflow: 'ellipsis', whiteSpace: 'nowrap', color: '#111' }}>{item.title || item.name}</p>
-                        <p style={{ fontSize: '0.85rem', fontWeight: 900, color: '#ff6000', margin: 0 }}>{formatPrice(price)}</p>
-                      </div>
-                    </div>
-                  );
-                })}
-              </div>
-            </div>
-          )}
-        </>
+      {(campaigns.length > 0 || sections.campaign.length > 0) && (
+        <MobileCampaignSpotlight
+          campaign={campaigns[0] || null}
+          products={sections.campaign}
+          onOpenVariantSheet={openProduct}
+        />
       )}
 
-      {/* ─── CATALOG SECTION ─── */}
-      <div style={{ padding: '0 12px', marginTop: 16 }}>
-        <h3 style={{ fontSize: '1rem', fontWeight: 900, margin: '0 0 12px', color: '#111' }}>
-          {activeCategory === 'All' ? 'Explore Catalog' : activeCategory}
-        </h3>
+      <ProductRail
+        title={<span style={{ color: BRAND, fontWeight: 900 }}>⚡ FLASH SALE</span>}
+        headerExtra={
+          <span
+            style={{
+              background: '#111',
+              color: '#fff',
+              padding: '3px 8px',
+              borderRadius: 6,
+              fontSize: '0.72rem',
+              fontWeight: 800,
+              fontVariantNumeric: 'tabular-nums',
+            }}
+          >
+            {timeLeft.hours}:{timeLeft.minutes}:{timeLeft.seconds}
+          </span>
+        }
+        linkLabel="See All >"
+        onViewAll={goFilter('flash')}
+        items={sections.flash.slice(0, 10)}
+        onOpen={openProduct}
+        showDiscount
+      />
 
-        {loading ? (
-          <AuthLoader />
-        ) : displayedCatalog.length === 0 ? (
+      <ProductRail
+        title="⭐ Sponsored Deals"
+        linkLabel="View All"
+        onViewAll={goFilter('sponsored')}
+        items={sections.sponsored}
+        onOpen={openProduct}
+      />
+
+      <ProductRail
+        title="🔥 Trending Now"
+        linkLabel="View All"
+        onViewAll={goFilter('trending')}
+        items={sections.trending}
+        onOpen={openProduct}
+      />
+
+      {/* ───── catalog ───── */}
+      <section style={{ padding: '0 12px', marginTop: 16 }}>
+        <div style={{ display: 'flex', justifyContent: 'space-between', alignItems: 'baseline', marginBottom: 12 }}>
+          <h3 style={{ fontSize: '1rem', fontWeight: 900, margin: 0, color: '#111' }}>
+            {activeCategory === 'All' ? 'Explore Catalog' : activeCategory}
+          </h3>
+          {visibleItems.length > 0 && (
+            <span style={{ fontSize: '0.75rem', fontWeight: 700, color: '#888' }}>
+              Showing {visibleItems.length}
+              {catalog.total ? ` of ${catalog.total}` : ''} items
+            </span>
+          )}
+        </div>
+
+        {firstLoadOfPage ? (
+          <Spinner label="Loading products…" />
+        ) : visibleItems.length === 0 ? (
           <div style={{ textAlign: 'center', padding: '40px 20px', background: '#fff', borderRadius: 14 }}>
             <p style={{ fontSize: '0.9rem', color: '#666', margin: 0 }}>
-              {blockIndex > 0
-                ? "You've reached the end of our catalog 🎉"
+              {pageIsEmpty && catalog.page > 1
+                ? "You've reached the end of the catalog 🎉"
                 : 'No items found in this section.'}
             </p>
             {activeCategory !== 'All' && (
               <button
                 type="button"
                 onClick={() => setActiveCategory('All')}
-                style={{ marginTop: 12, background: '#ff6000', color: '#fff', border: 'none', borderRadius: 8, padding: '8px 16px', fontWeight: 800, cursor: 'pointer' }}
+                style={{ marginTop: 12, background: BRAND, color: '#fff', border: 'none', borderRadius: 8, padding: '8px 16px', fontWeight: 800, cursor: 'pointer' }}
               >
                 Show full catalog
-              </button>
-            )}
-            {blockIndex > 0 && (
-              <button
-                type="button"
-                onClick={goPrevPage}
-                style={{ marginTop: 12, marginLeft: 8, background: '#fff', color: '#ff6000', border: '2px solid #ff6000', borderRadius: 8, padding: '8px 16px', fontWeight: 800, cursor: 'pointer' }}
-              >
-                ← Previous Page
               </button>
             )}
           </div>
         ) : (
           <div className="pr-masonry" style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 10 }}>
-            {displayedCatalog.map((product) => (
+            {visibleItems.map((product) => (
               <MasonryCard
                 key={productKey(product)}
                 product={product}
-                onOpenVariantSheet={handleProductClick}
+                onOpenVariantSheet={openProduct}
               />
             ))}
           </div>
         )}
 
-        {/* Spinner during infinite scroll */}
-        {loadingMore && <InlineSpinner />}
+        {loadingMore && <Spinner label="Loading 30 more products…" />}
 
-        {/* Sentinel triggers batch 2 (+30) and batch 3 (+30) */}
-        {!loading && canAutoLoad && (
-          <div
-            ref={sentinelRef}
-            style={{ height: 24, width: '100%', pointerEvents: 'none' }}
-            aria-hidden="true"
+        {/* triggers the next 30 while scrolling (stops after 90) */}
+        <div ref={catalog.sentinelRef} style={{ height: 20 }} aria-hidden="true" />
+
+        {(catalog.showPager || (pageIsEmpty && catalog.page > 1)) && (
+          <PagerBar
+            page={catalog.page}
+            totalPages={catalog.totalPages}
+            canPrev={catalog.canPrev}
+            canNext={catalog.canNext}
+            onPrev={catalog.prev}
+            onNext={catalog.next}
           />
         )}
-
-        {/* Pagination Controls (Appears after 30 + 30 + 30 = 90 items) */}
-        {(showPager || showEmptyPager) && (
-          <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10, padding: '28px 0 12px' }}>
-            <button
-              type="button"
-              onClick={goPrevPage}
-              disabled={blockIndex === 0}
-              style={{
-                ...pagerBtnBase,
-                flex: 1,
-                background: '#fff',
-                color: blockIndex === 0 ? '#bbb' : '#ff6000',
-                border: `2px solid ${blockIndex === 0 ? '#e5e5e5' : '#ff6000'}`,
-                cursor: blockIndex === 0 ? 'not-allowed' : 'pointer',
-              }}
-            >
-              ← Previous
-            </button>
-
-            <span style={{ flex: '0 0 auto', fontSize: '0.8rem', fontWeight: 800, color: '#555', textAlign: 'center', minWidth: 70 }}>
-              Page {blockIndex + 1}{totalBlocks ? ` of ${totalBlocks}` : ''}
-            </span>
-
-            <button
-              type="button"
-              onClick={goNextPage}
-              disabled={!hasNextBlock}
-              style={{
-                ...pagerBtnBase,
-                flex: 1,
-                background: hasNextBlock ? '#ff6000' : '#ddd',
-                color: '#fff',
-                border: 'none',
-                boxShadow: hasNextBlock ? '0 4px 16px rgba(255,96,0,0.3)' : 'none',
-                cursor: hasNextBlock ? 'pointer' : 'not-allowed',
-              }}
-            >
-              Next Page →
-            </button>
-          </div>
-        )}
-      </div>
+      </section>
 
       <Footer />
       <BottomNav />
-
-      <FloatingCartButton count={cartCount} onClick={handleFloatingCartClick} />
+      <FloatingCartButton count={cartCount} onClick={() => navigate('/cart')} />
 
       <button
         type="button"
-        onClick={scrollToTop}
         aria-label="Scroll to top"
+        onClick={() => window.scrollTo({ top: 0, behavior: 'smooth' })}
         style={{
-          position: 'fixed', bottom: 150, right: 18, zIndex: 900,
-          width: 46, height: 46, borderRadius: '50%', border: 'none',
-          background: '#fff', color: '#ff6000',
+          position: 'fixed',
+          bottom: 150,
+          right: 18,
+          zIndex: 900,
+          width: 46,
+          height: 46,
+          borderRadius: '50%',
+          border: 'none',
+          background: '#fff',
+          color: BRAND,
           boxShadow: '0 3px 12px rgba(0,0,0,0.15)',
-          cursor: 'pointer', display: 'flex', alignItems: 'center',
-          justifyContent: 'center', fontSize: '1.3rem', fontWeight: 900,
+          fontSize: '1.3rem',
+          fontWeight: 900,
+          cursor: 'pointer',
           opacity: showScrollTop ? 1 : 0,
           pointerEvents: showScrollTop ? 'auto' : 'none',
           transform: showScrollTop ? 'translateY(0)' : 'translateY(16px)',
-          transition: 'opacity 0.3s ease, transform 0.3s ease',
+          transition: 'opacity .3s ease, transform .3s ease',
         }}
       >
         ↑
       </button>
 
       <VariantBottomSheet
-        isOpen={isVariantSheetOpen}
-        onClose={() => { setIsVariantSheetOpen(false); refreshCart(); }}
-        product={selectedProductForVariant}
+        isOpen={variantOpen}
+        onClose={() => { setVariantOpen(false); refreshCart(); }}
+        product={variantProduct}
       />
 
-      <style>{`
-        @keyframes lm-auth-spin {
-          to { transform: rotate(360deg); }
-        }
-      `}</style>
+      <style>{`@keyframes lm-spin { to { transform: rotate(360deg); } }`}</style>
     </div>
   );
 }
