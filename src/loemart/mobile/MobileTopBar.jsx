@@ -3,7 +3,7 @@ import { useNavigate, useLocation } from 'react-router-dom';
 import './styles/MobileTopBar.css';
 
 /* ══════════════════════════════════════════════════════════
-   Deep Storage & Auth Scanner
+   Auth Helper Functions
 ══════════════════════════════════════════════════════════ */
 const TOKEN_KEYS = [
   'token',
@@ -30,115 +30,104 @@ const USER_KEYS = [
   'profile',
 ];
 
-function cleanToken(raw) {
-  if (!raw || typeof raw !== 'string') return null;
-  const cleaned = raw.replace(/^Bearer\s+/i, '').replace(/^"|"$/g, '').trim();
-  if (
-    !cleaned ||
-    cleaned === 'null' ||
-    cleaned === 'undefined' ||
-    cleaned === 'false' ||
-    cleaned === '{}'
-  ) {
-    return null;
-  }
-  return cleaned;
+function isValidVal(val) {
+  return (
+    val !== null &&
+    val !== undefined &&
+    val !== '' &&
+    val !== 'null' &&
+    val !== 'undefined' &&
+    val !== 'false' &&
+    val !== '{}'
+  );
 }
 
-function scanAuthSync() {
-  const storages = [];
-  try { if (typeof localStorage !== 'undefined') storages.push(localStorage); } catch {}
-  try { if (typeof sessionStorage !== 'undefined') storages.push(sessionStorage); } catch {}
-
-  let foundToken = null;
-  let foundUser = null;
-
-  // 1. Direct key search
-  for (const store of storages) {
-    for (const k of TOKEN_KEYS) {
-      try {
-        const val = cleanToken(store.getItem(k));
-        if (val && val.length > 10) {
-          foundToken = val;
-          break;
-        }
-      } catch {}
-    }
-    if (foundToken) break;
+function getAuthToken() {
+  // 1. Direct token in localStorage or sessionStorage
+  for (const k of TOKEN_KEYS) {
+    const val = localStorage.getItem(k) || sessionStorage.getItem(k);
+    if (isValidVal(val)) return String(val).replace(/^Bearer\s+/i, '').trim();
   }
 
-  for (const store of storages) {
-    for (const k of USER_KEYS) {
-      try {
-        const raw = store.getItem(k);
-        if (raw && raw !== 'null' && raw !== 'undefined') {
-          const parsed = JSON.parse(raw);
-          if (parsed && typeof parsed === 'object') {
-            const u = parsed.user || parsed.data?.user || parsed.data || parsed;
-            if (u && (u.id || u._id || u.email || u.name)) {
-              foundUser = u;
-              if (!foundToken && (parsed.token || parsed.accessToken || u.token)) {
-                foundToken = cleanToken(parsed.token || parsed.accessToken || u.token);
-              }
-              break;
-            }
-          }
-        }
-      } catch {}
-    }
-    if (foundUser) break;
-  }
-
-  // 2. Deep fallback: scan all storage keys for JWT token pattern (ey...)
-  if (!foundToken) {
-    const jwtRegex = /ey[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/;
-    for (const store of storages) {
-      try {
-        for (let i = 0; i < store.length; i++) {
-          const key = store.key(i);
-          const val = store.getItem(key);
-          if (typeof val === 'string') {
-            const match = val.match(jwtRegex);
-            if (match) {
-              foundToken = match[0];
-              break;
-            }
-          }
-        }
-      } catch {}
-      if (foundToken) break;
-    }
-  }
-
-  // 3. Fallback: Check document.cookie
-  if (!foundToken && typeof document !== 'undefined' && document.cookie) {
+  // 2. Token inside stored user object
+  for (const k of USER_KEYS) {
     try {
-      const match = document.cookie.match(/(?:^|;\s*)(?:token|jwt|access_token|buyer_token)=([^;]+)/);
-      if (match && match[1]) foundToken = cleanToken(decodeURIComponent(match[1]));
+      const raw = localStorage.getItem(k) || sessionStorage.getItem(k);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        const token =
+          parsed?.token ||
+          parsed?.accessToken ||
+          parsed?.access_token ||
+          parsed?.jwt ||
+          parsed?.data?.token;
+        if (isValidVal(token)) return String(token).replace(/^Bearer\s+/i, '').trim();
+      }
     } catch {}
   }
 
-  return {
-    token: foundToken,
-    user: foundUser,
-    isLoggedIn: Boolean(foundToken || foundUser),
-  };
+  // 3. Fallback: Cookie token
+  try {
+    if (typeof document !== 'undefined' && document.cookie) {
+      const match = document.cookie.match(
+        /(?:^|;\s*)(?:token|buyer_token|access_token|jwt|lm_token)=([^;]+)/
+      );
+      if (match && isValidVal(match[1])) return decodeURIComponent(match[1]);
+    }
+  } catch {}
+
+  return null;
+}
+
+function getStoredUser() {
+  for (const k of USER_KEYS) {
+    try {
+      const raw = localStorage.getItem(k) || sessionStorage.getItem(k);
+      if (raw) {
+        const parsed = JSON.parse(raw);
+        if (parsed && typeof parsed === 'object') {
+          const userObj = parsed.user || parsed.data?.user || parsed.data || parsed;
+          if (
+            userObj &&
+            typeof userObj === 'object' &&
+            (userObj.id ||
+              userObj._id ||
+              userObj.email ||
+              userObj.name ||
+              userObj.phone ||
+              userObj.phone_number)
+          ) {
+            return userObj;
+          }
+        }
+      }
+    } catch {}
+  }
+  return null;
 }
 
 function getUserInitials(user) {
-  if (!user || typeof user !== 'object') return 'ME';
+  if (!user || typeof user !== 'object') return '';
 
-  const f = (user.first_name || user.firstName || '').trim();
-  const l = (user.last_name || user.lastName || '').trim();
-  if (f && l) return (f[0] + l[0]).toUpperCase();
-  if (f) return f.slice(0, 2).toUpperCase();
+  const firstName = user.first_name || user.firstName || '';
+  const lastName = user.last_name || user.lastName || '';
+  if (firstName || lastName) {
+    return `${firstName[0] || ''}${lastName[0] || ''}`.toUpperCase();
+  }
 
-  const name = (user.name || user.full_name || user.fullName || user.username || user.store_name || user.email || '').trim();
-  if (!name) return 'ME';
+  const name =
+    user.name ||
+    user.full_name ||
+    user.fullName ||
+    user.username ||
+    user.store_name ||
+    user.email ||
+    '';
 
-  const parts = name.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
-  return name.slice(0, 2).toUpperCase();
+  const parts = String(name).trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return '';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
 }
 
 /* ══════════════════════════════════════════════════════════
@@ -156,72 +145,76 @@ const MobileTopBar = forwardRef(function MobileTopBar(
   ref
 ) {
   const navigate = useNavigate();
-  const location = useLocation();
+  const location = useLocation(); // Re-evaluates auth whenever user navigates back from /login
 
-  // Initialize immediately from synchronous storage scan (no flash of "Login")
-  const [authState, setAuthState] = useState(() => scanAuthSync());
+  const [isLoggedIn, setIsLoggedIn] = useState(() => {
+    return Boolean(getAuthToken() || getStoredUser());
+  });
 
-  const syncAuth = useCallback(async () => {
-    const current = scanAuthSync();
-    if (current.isLoggedIn) {
-      setAuthState(current);
+  const [initials, setInitials] = useState(() => {
+    return getUserInitials(getStoredUser());
+  });
+
+  const refreshAuth = useCallback(async () => {
+    const token = getAuthToken();
+    const localUser = getStoredUser();
+
+    if (token || localUser) {
+      setIsLoggedIn(true);
+      setInitials(getUserInitials(localUser));
       return;
     }
 
-    // If local storage is empty, verify active cookie/session with backend /api/users/me
+    // Background validation with backend /api/users/me
     try {
       const headers = { Accept: 'application/json' };
-      if (current.token) headers['Authorization'] = `Bearer ${current.token}`;
+      if (token) headers['Authorization'] = `Bearer ${token}`;
 
-      const res = await fetch('/api/users/me', {
-        headers,
-        credentials: 'include',
-      });
-
-      if (res.ok) {
-        const json = await res.json();
-        const serverUser = json?.user || json?.data?.user || json?.data || json;
-        if (serverUser && (serverUser.id || serverUser.email)) {
-          try {
-            localStorage.setItem('user', JSON.stringify(serverUser));
-          } catch {}
-          setAuthState({ isLoggedIn: true, user: serverUser, token: current.token });
-          return;
+      const endpoints = ['/api/users/me', '/api/me', '/api/auth/me'];
+      for (const ep of endpoints) {
+        const res = await fetch(ep, {
+          headers,
+          credentials: 'include',
+        });
+        if (res.ok) {
+          const json = await res.json();
+          const serverUser = json?.user || json?.data?.user || json?.data || json;
+          if (serverUser && (serverUser.id || serverUser.email)) {
+            setIsLoggedIn(true);
+            setInitials(getUserInitials(serverUser));
+            try {
+              localStorage.setItem('user', JSON.stringify(serverUser));
+            } catch {}
+            return;
+          }
         }
       }
     } catch {}
 
-    setAuthState({ isLoggedIn: false, user: null, token: null });
+    setIsLoggedIn(false);
+    setInitials('');
   }, []);
 
-  // Re-check on mount, storage changes, tab focus, and route navigation (e.g. returning from /login)
+  // Listen to storage events, window focus, custom login events, AND route changes
   useEffect(() => {
-    syncAuth();
+    refreshAuth();
 
-    window.addEventListener('storage', syncAuth);
-    window.addEventListener('focus', syncAuth);
-    window.addEventListener('auth-changed', syncAuth);
-    window.addEventListener('user-logged-in', syncAuth);
-    window.addEventListener('login', syncAuth);
-    window.addEventListener('logout', syncAuth);
+    window.addEventListener('storage', refreshAuth);
+    window.addEventListener('focus', refreshAuth);
+    window.addEventListener('auth-changed', refreshAuth);
+    window.addEventListener('user-logged-in', refreshAuth);
+    window.addEventListener('login', refreshAuth);
+    window.addEventListener('logout', refreshAuth);
 
     return () => {
-      window.removeEventListener('storage', syncAuth);
-      window.removeEventListener('focus', syncAuth);
-      window.removeEventListener('auth-changed', syncAuth);
-      window.removeEventListener('user-logged-in', syncAuth);
-      window.removeEventListener('login', syncAuth);
-      window.removeEventListener('logout', syncAuth);
+      window.removeEventListener('storage', refreshAuth);
+      window.removeEventListener('focus', refreshAuth);
+      window.removeEventListener('auth-changed', refreshAuth);
+      window.removeEventListener('user-logged-in', refreshAuth);
+      window.removeEventListener('login', refreshAuth);
+      window.removeEventListener('logout', refreshAuth);
     };
-  }, [syncAuth, location.pathname]);
-
-  const handleAccountClick = () => {
-    if (authState.isLoggedIn) {
-      navigate('/profile');
-    } else {
-      navigate('/login', { state: { from: window.location.pathname } });
-    }
-  };
+  }, [refreshAuth, location.pathname]);
 
   const handleSearchClick = () => {
     if (typeof onSearchClick === 'function') {
@@ -233,6 +226,7 @@ const MobileTopBar = forwardRef(function MobileTopBar(
 
   const handleCategoryClick = (cat) => {
     const catName = typeof cat === 'object' ? cat.name || cat.title : cat;
+
     if (onSelectCategory) {
       onSelectCategory(catName);
     } else if (catName === 'All') {
@@ -242,12 +236,30 @@ const MobileTopBar = forwardRef(function MobileTopBar(
     }
   };
 
-  const defaultCategories = ['All', 'Phones', 'Fashion', 'Beauty', 'Electronics', 'Computers', 'Watches'];
-  const rawCats = categories.length > 0 ? categories : defaultCategories;
-  const displayCats = rawCats.map((c) => (typeof c === 'object' ? c.name || c.title : c));
-  const finalCats = displayCats.includes('All') ? displayCats : ['All', ...displayCats];
+  const handleAccountClick = () => {
+    if (isLoggedIn) {
+      navigate('/profile');
+    } else {
+      navigate('/login', { state: { from: window.location.pathname } });
+    }
+  };
 
-  const initials = getUserInitials(authState.user);
+  const defaultCategories = [
+    'All',
+    'Phones',
+    'Fashion',
+    'Beauty',
+    'Electronics',
+    'Computers',
+    'Watches',
+  ];
+  const rawCats = categories.length > 0 ? categories : defaultCategories;
+  const displayCats = rawCats.map((c) =>
+    typeof c === 'object' ? c.name || c.title : c
+  );
+  const finalCats = displayCats.includes('All')
+    ? displayCats
+    : ['All', ...displayCats];
 
   return (
     <header className="mtb-header-sticky" ref={ref}>
@@ -283,7 +295,7 @@ const MobileTopBar = forwardRef(function MobileTopBar(
           <button
             className="mtb-icon-btn"
             onClick={() => {
-              if (authState.isLoggedIn) navigate('/saved');
+              if (isLoggedIn) navigate('/saved');
               else navigate('/login', { state: { from: '/saved' } });
             }}
             aria-label="Saved Items"
@@ -301,7 +313,7 @@ const MobileTopBar = forwardRef(function MobileTopBar(
             </svg>
           </button>
 
-          {/* Cart */}
+          {/* Cart with live badge */}
           <button
             className="mtb-icon-btn mtb-cart-btn"
             onClick={() => navigate('/cart')}
@@ -328,8 +340,8 @@ const MobileTopBar = forwardRef(function MobileTopBar(
             )}
           </button>
 
-          {/* Account: Avatar when Logged In, Button when Logged Out */}
-          {authState.isLoggedIn ? (
+          {/* User Profile Avatar vs Login Button */}
+          {isLoggedIn ? (
             <button
               className="mtb-icon-btn mtb-avatar-btn"
               onClick={handleAccountClick}
@@ -344,14 +356,27 @@ const MobileTopBar = forwardRef(function MobileTopBar(
                 display: 'flex',
                 alignItems: 'center',
                 justifyContent: 'center',
-                fontWeight: 900,
-                fontSize: '0.82rem',
+                fontWeight: 800,
+                fontSize: '0.8rem',
                 border: 'none',
                 cursor: 'pointer',
-                boxShadow: '0 2px 6px rgba(255, 96, 0, 0.3)',
               }}
             >
-              <span className="mtb-avatar-initials">{initials}</span>
+              {initials ? (
+                <span className="mtb-avatar-initials">{initials}</span>
+              ) : (
+                <svg
+                  width="18"
+                  height="18"
+                  viewBox="0 0 24 24"
+                  fill="none"
+                  stroke="#fff"
+                  strokeWidth="2.2"
+                >
+                  <path d="M20 21v-2a4 4 0 0 0-4-4H8a4 4 0 0 0-4 4v2" />
+                  <circle cx="12" cy="7" r="4" />
+                </svg>
+              )}
             </button>
           ) : (
             <button
@@ -365,7 +390,7 @@ const MobileTopBar = forwardRef(function MobileTopBar(
         </div>
       </div>
 
-      {/* ── ROW 2: Search ── */}
+      {/* ── ROW 2: Search Box ── */}
       <div className="mtb-row-search">
         <div
           className="mtb-search-box"
