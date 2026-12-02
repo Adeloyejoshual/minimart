@@ -1,10 +1,23 @@
-import React, { forwardRef, useState, useEffect, useCallback } from 'react';
-import { useNavigate, useLocation } from 'react-router-dom';
-import './styles/MobileTopBar.css';
+// src/loemart/mobile/MobileTopBar.jsx (or src/components/MobileTopBar.jsx)
+import React, { useState, useEffect, useCallback, useRef } from 'react';
+import { useNavigate, useLocation, Link } from 'react-router-dom';
+import {
+  FiSearch,
+  FiShoppingBag,
+  FiUser,
+  FiMenu,
+  FiX,
+  FiLogOut,
+  FiPackage,
+  FiHeart,
+  FiChevronDown,
+  FiBell
+} from 'react-icons/fi';
 
-/* ══════════════════════════════════════════════════════════
-   Deep Storage & Auth Scanner
-══════════════════════════════════════════════════════════ */
+/* ==========================================================================
+   AUTH & STORAGE HELPER UTILITIES (SYNCHRONOUS & FAILSAFE)
+   ========================================================================== */
+
 const TOKEN_KEYS = [
   'token',
   'buyer_token',
@@ -15,7 +28,7 @@ const TOKEN_KEYS = [
   'lm_token',
   'lm-token',
   'jwt',
-  'bearer_token',
+  'bearer_token'
 ];
 
 const USER_KEYS = [
@@ -27,422 +40,445 @@ const USER_KEYS = [
   'currentUser',
   'userInfo',
   'userData',
-  'profile',
+  'profile'
 ];
 
-function cleanToken(raw) {
-  if (!raw || typeof raw !== 'string') return null;
-  const cleaned = raw.replace(/^Bearer\s+/i, '').replace(/^"|"$/g, '').trim();
-  if (
-    !cleaned ||
-    cleaned === 'null' ||
-    cleaned === 'undefined' ||
-    cleaned === 'false' ||
-    cleaned === '{}'
-  ) {
-    return null;
-  }
-  return cleaned;
+const CART_KEYS = [
+  'mm_cart',
+  'lm-cart',
+  'lm_cart',
+  'cart',
+  'loemart_cart',
+  'loemart-cart',
+  'cart_items'
+];
+
+/** Read cookies synchronously */
+function getCookie(name) {
+  if (typeof document === 'undefined') return null;
+  const match = document.cookie.match(new RegExp('(^|;\\s*)(' + name + ')=([^;]*)'));
+  return match ? decodeURIComponent(match[3]) : null;
 }
 
+/** Check if a string looks like a JWT or valid auth token */
+function isTokenValid(val) {
+  if (!val || typeof val !== 'string') return false;
+  const cleaned = val.trim().replace(/^"|"$/g, '');
+  if (!cleaned || cleaned === 'null' || cleaned === 'undefined') return false;
+  return cleaned.length > 10;
+}
+
+/** Parse JSON safely */
+function safeParse(str) {
+  if (!str || typeof str !== 'string') return null;
+  try {
+    return JSON.parse(str);
+  } catch {
+    return null;
+  }
+}
+
+/** Synchronous auth scan across localStorage, sessionStorage, and cookies */
 function scanAuthSync() {
-  const storages = [];
-  try { if (typeof localStorage !== 'undefined') storages.push(localStorage); } catch {}
-  try { if (typeof sessionStorage !== 'undefined') storages.push(sessionStorage); } catch {}
+  if (typeof window === 'undefined') return { isLoggedIn: false, user: null, token: null };
 
+  const storages = [window.localStorage, window.sessionStorage];
+
+  // 1. Check tokens
   let foundToken = null;
-  let foundUser = null;
-
-  // 1. Direct key search
   for (const store of storages) {
-    for (const k of TOKEN_KEYS) {
-      try {
-        const val = cleanToken(store.getItem(k));
-        if (val && val.length > 10) {
-          foundToken = val;
-          break;
-        }
-      } catch {}
+    if (!store) continue;
+    for (const key of TOKEN_KEYS) {
+      const raw = store.getItem(key);
+      if (isTokenValid(raw)) {
+        foundToken = raw.replace(/^"|"$/g, '');
+        break;
+      }
     }
     if (foundToken) break;
   }
 
+  // Fallback to cookie tokens
+  if (!foundToken) {
+    for (const key of TOKEN_KEYS) {
+      const c = getCookie(key);
+      if (isTokenValid(c)) {
+        foundToken = c;
+        break;
+      }
+    }
+  }
+
+  // 2. Check user profiles
+  let foundUser = null;
   for (const store of storages) {
-    for (const k of USER_KEYS) {
-      try {
-        const raw = store.getItem(k);
-        if (raw && raw !== 'null' && raw !== 'undefined') {
-          const parsed = JSON.parse(raw);
-          if (parsed && typeof parsed === 'object') {
-            const u = parsed.user || parsed.data?.user || parsed.data || parsed;
-            if (u && (u.id || u._id || u.email || u.name)) {
-              foundUser = u;
-              if (!foundToken && (parsed.token || parsed.accessToken || u.token)) {
-                foundToken = cleanToken(parsed.token || parsed.accessToken || u.token);
-              }
-              break;
-            }
-          }
+    if (!store) continue;
+    for (const key of USER_KEYS) {
+      const raw = store.getItem(key);
+      if (!raw) continue;
+      const parsed = safeParse(raw);
+      if (parsed && typeof parsed === 'object') {
+        const candidate = parsed.user || parsed.data?.user || parsed.data || parsed;
+        if (candidate && (candidate.id || candidate._id || candidate.email || candidate.name || candidate.username || candidate.phone)) {
+          foundUser = candidate;
+          break;
         }
-      } catch {}
+      }
     }
     if (foundUser) break;
   }
 
-  // 2. Deep fallback: scan all storage keys for JWT token pattern (ey...)
-  if (!foundToken) {
-    const jwtRegex = /ey[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}\.[A-Za-z0-9_-]{10,}/;
-    for (const store of storages) {
-      try {
-        for (let i = 0; i < store.length; i++) {
-          const key = store.key(i);
-          const val = store.getItem(key);
-          if (typeof val === 'string') {
-            const match = val.match(jwtRegex);
-            if (match) {
-              foundToken = match[0];
-              break;
-            }
-          }
-        }
-      } catch {}
-      if (foundToken) break;
-    }
-  }
-
-  // 3. Fallback: Check document.cookie
-  if (!foundToken && typeof document !== 'undefined' && document.cookie) {
-    try {
-      const match = document.cookie.match(/(?:^|;\s*)(?:token|jwt|access_token|buyer_token)=([^;]+)/);
-      if (match && match[1]) foundToken = cleanToken(decodeURIComponent(match[1]));
-    } catch {}
-  }
+  const isLoggedIn = Boolean(foundToken || foundUser);
 
   return {
+    isLoggedIn,
     token: foundToken,
-    user: foundUser,
-    isLoggedIn: Boolean(foundToken || foundUser),
+    user: foundUser
   };
 }
 
-function getUserInitials(user) {
-  if (!user || typeof user !== 'object') return 'ME';
+/** Calculate total quantity sum from cart items */
+function extractCartTotal(payload) {
+  if (!payload) return 0;
+  if (typeof payload === 'number') return payload;
 
-  const f = (user.first_name || user.firstName || '').trim();
-  const l = (user.last_name || user.lastName || '').trim();
-  if (f && l) return (f[0] + l[0]).toUpperCase();
-  if (f) return f.slice(0, 2).toUpperCase();
+  const items = Array.isArray(payload)
+    ? payload
+    : payload.items || payload.data?.items || payload.cart?.items || payload.cart || payload.products;
 
-  const name = (user.name || user.full_name || user.fullName || user.username || user.store_name || user.email || '').trim();
-  if (!name) return 'ME';
+  if (Array.isArray(items)) {
+    return items.reduce((sum, item) => {
+      const q = Number(item?.quantity ?? item?.qty ?? item?.count ?? 1);
+      return sum + (Number.isFinite(q) && q > 0 ? q : 1);
+    }, 0);
+  }
 
-  const parts = name.split(/\s+/).filter(Boolean);
-  if (parts.length >= 2) return (parts[0][0] + parts[parts.length - 1][0]).toUpperCase();
+  const direct =
+    payload.total_qty ??
+    payload.total_quantity ??
+    payload.totalQty ??
+    payload.item_count ??
+    payload.itemCount ??
+    payload.total_items;
+
+  return Number.isFinite(Number(direct)) ? Math.max(0, Number(direct)) : 0;
+}
+
+/** Synchronous cart count calculation */
+function scanCartCountSync() {
+  if (typeof window === 'undefined') return 0;
+
+  const storages = [window.localStorage, window.sessionStorage];
+  let maxCount = 0;
+
+  for (const store of storages) {
+    if (!store) continue;
+    for (const key of CART_KEYS) {
+      const raw = store.getItem(key);
+      if (!raw) continue;
+      const parsed = safeParse(raw);
+      if (parsed) {
+        const count = extractCartTotal(parsed);
+        if (count > maxCount) maxCount = count;
+      }
+    }
+  }
+
+  return maxCount;
+}
+
+/** Get initials for avatar */
+function getInitials(user) {
+  if (!user) return 'U';
+  const name = user.name || user.fullName || user.username || user.email || '';
+  if (!name) return 'U';
+  const parts = name.trim().split(/\s+/);
+  if (parts.length >= 2) {
+    return (parts[0][0] + parts[1][0]).toUpperCase();
+  }
   return name.slice(0, 2).toUpperCase();
 }
 
-/* ══════════════════════════════════════════════════════════
+/* ==========================================================================
    COMPONENT
-══════════════════════════════════════════════════════════ */
-const MobileTopBar = forwardRef(function MobileTopBar(
-  {
-    categories = [],
-    activeCategory = 'All',
-    onSelectCategory,
-    onOpenDrawer,
-    onSearchClick,
-    cartCount = 0,
-  },
-  ref
-) {
+   ========================================================================== */
+
+export default function MobileTopBar({ onMenuClick, title }) {
   const navigate = useNavigate();
   const location = useLocation();
 
-  // Initialize immediately from synchronous storage scan (no flash of "Login")
-  const [authState, setAuthState] = useState(() => scanAuthSync());
+  // Initialize immediately from localStorage/sessionStorage (No initial flash!)
+  const initialAuth = scanAuthSync();
+  const [authState, setAuthState] = useState(initialAuth);
+  const [cartCount, setCartCount] = useState(() => scanCartCountSync());
+  const [searchQuery, setSearchQuery] = useState('');
+  const [showProfileMenu, setShowProfileMenu] = useState(false);
+  const profileMenuRef = useRef(null);
 
-  const syncAuth = useCallback(async () => {
-    const current = scanAuthSync();
-    if (current.isLoggedIn) {
-      setAuthState(current);
-      return;
-    }
-
-    // If local storage is empty, verify active cookie/session with backend /api/users/me
-    try {
-      const headers = { Accept: 'application/json' };
-      if (current.token) headers['Authorization'] = `Bearer ${current.token}`;
-
-      const res = await fetch('/api/users/me', {
-        headers,
-        credentials: 'include',
-      });
-
-      if (res.ok) {
-        const json = await res.json();
-        const serverUser = json?.user || json?.data?.user || json?.data || json;
-        if (serverUser && (serverUser.id || serverUser.email)) {
-          try {
-            localStorage.setItem('user', JSON.stringify(serverUser));
-          } catch {}
-          setAuthState({ isLoggedIn: true, user: serverUser, token: current.token });
-          return;
-        }
-      }
-    } catch {}
-
-    setAuthState({ isLoggedIn: false, user: null, token: null });
+  // Sync auth & cart status
+  const refreshState = useCallback(() => {
+    const auth = scanAuthSync();
+    setAuthState(auth);
+    setCartCount(scanCartCountSync());
   }, []);
 
-  // Re-check on mount, storage changes, tab focus, and route navigation (e.g. returning from /login)
+  // Update on route changes, storage changes, and custom events
   useEffect(() => {
-    syncAuth();
+    refreshState();
+  }, [location.pathname, refreshState]);
 
-    window.addEventListener('storage', syncAuth);
-    window.addEventListener('focus', syncAuth);
-    window.addEventListener('auth-changed', syncAuth);
-    window.addEventListener('user-logged-in', syncAuth);
-    window.addEventListener('login', syncAuth);
-    window.addEventListener('logout', syncAuth);
+  useEffect(() => {
+    const handleStorage = () => refreshState();
+    const handleAuthChange = () => refreshState();
+    const handleCartChange = (e) => {
+      if (e?.detail) {
+        setCartCount(extractCartTotal(e.detail));
+      } else {
+        refreshState();
+      }
+    };
+
+    window.addEventListener('storage', handleStorage);
+    window.addEventListener('auth-change', handleAuthChange);
+    window.addEventListener('user_updated', handleAuthChange);
+    window.addEventListener('login', handleAuthChange);
+    window.addEventListener('logout', handleAuthChange);
+    window.addEventListener('cart-updated', handleCartChange);
+    window.addEventListener('cart_changed', handleCartChange);
 
     return () => {
-      window.removeEventListener('storage', syncAuth);
-      window.removeEventListener('focus', syncAuth);
-      window.removeEventListener('auth-changed', syncAuth);
-      window.removeEventListener('user-logged-in', syncAuth);
-      window.removeEventListener('login', syncAuth);
-      window.removeEventListener('logout', syncAuth);
+      window.removeEventListener('storage', handleStorage);
+      window.removeEventListener('auth-change', handleAuthChange);
+      window.removeEventListener('user_updated', handleAuthChange);
+      window.removeEventListener('login', handleAuthChange);
+      window.removeEventListener('logout', handleAuthChange);
+      window.removeEventListener('cart-updated', handleCartChange);
+      window.removeEventListener('cart_changed', handleCartChange);
     };
-  }, [syncAuth, location.pathname]);
+  }, [refreshState]);
 
-  const handleAccountClick = () => {
-    if (authState.isLoggedIn) {
-      navigate('/profile');
+  // Close profile dropdown when clicking outside
+  useEffect(() => {
+    const handleClickOutside = (e) => {
+      if (profileMenuRef.current && !profileMenuRef.current.contains(e.target)) {
+        setShowProfileMenu(false);
+      }
+    };
+    if (showProfileMenu) {
+      document.addEventListener('mousedown', handleClickOutside);
+      document.addEventListener('touchstart', handleClickOutside);
+    }
+    return () => {
+      document.removeEventListener('mousedown', handleClickOutside);
+      document.removeEventListener('touchstart', handleClickOutside);
+    };
+  }, [showProfileMenu]);
+
+  // Accurate Cart Navigation
+  const handleCartClick = () => {
+    const p = window.location.pathname;
+    if (p.startsWith('/loemart') && !p.startsWith('/loemart/cart')) {
+      navigate('/loemart/cart');
+    } else if (p.startsWith('/m') && !p.startsWith('/m/cart')) {
+      navigate('/m/cart');
     } else {
-      navigate('/login', { state: { from: window.location.pathname } });
+      navigate('/cart');
     }
   };
 
-  const handleSearchClick = () => {
-    if (typeof onSearchClick === 'function') {
-      onSearchClick();
-    } else {
-      navigate('/m/search');
-    }
+  // Search handler
+  const handleSearchSubmit = (e) => {
+    e.preventDefault();
+    if (!searchQuery.trim()) return;
+    const p = window.location.pathname;
+    const base = p.startsWith('/loemart') ? '/loemart/search' : '/search';
+    navigate(`${base}?q=${encodeURIComponent(searchQuery.trim())}`);
   };
 
-  const handleCategoryClick = (cat) => {
-    const catName = typeof cat === 'object' ? cat.name || cat.title : cat;
-    if (onSelectCategory) {
-      onSelectCategory(catName);
-    } else if (catName === 'All') {
-      navigate('/m/search');
-    } else {
-      navigate(`/m/search?category=${encodeURIComponent(catName)}`);
-    }
+  // Logout handler
+  const handleLogout = () => {
+    TOKEN_KEYS.forEach((k) => {
+      localStorage.removeItem(k);
+      sessionStorage.removeItem(k);
+    });
+    USER_KEYS.forEach((k) => {
+      localStorage.removeItem(k);
+      sessionStorage.removeItem(k);
+    });
+
+    setAuthState({ isLoggedIn: false, user: null, token: null });
+    setShowProfileMenu(false);
+    window.dispatchEvent(new Event('auth-change'));
+    navigate('/login');
   };
-
-  const defaultCategories = ['All', 'Phones', 'Fashion', 'Beauty', 'Electronics', 'Computers', 'Watches'];
-  const rawCats = categories.length > 0 ? categories : defaultCategories;
-  const displayCats = rawCats.map((c) => (typeof c === 'object' ? c.name || c.title : c));
-  const finalCats = displayCats.includes('All') ? displayCats : ['All', ...displayCats];
-
-  const initials = getUserInitials(authState.user);
 
   return (
-    <header className="mtb-header-sticky" ref={ref}>
-      {/* ── ROW 1: Brand + Actions ── */}
-      <div className="mtb-row-top">
-        <button
-          className="mtb-menu-btn"
-          onClick={() => onOpenDrawer && onOpenDrawer()}
-          aria-label="Open Menu"
-        >
-          <svg
-            width="22"
-            height="22"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.5"
-            style={{ width: 22, height: 22, minWidth: 22, minHeight: 22, flexShrink: 0 }}
-          >
-            <line x1="3" y1="6" x2="21" y2="6" />
-            <line x1="3" y1="12" x2="21" y2="12" />
-            <line x1="3" y1="18" x2="21" y2="18" />
-          </svg>
-        </button>
+    <header className="sticky top-0 z-50 bg-white shadow-sm border-b border-gray-100">
+      {/* Top row */}
+      <div className="flex items-center justify-between px-3.5 py-2.5 max-w-7xl mx-auto">
+        {/* Left: Menu & Brand Logo */}
+        <div className="flex items-center gap-2.5">
+          {onMenuClick && (
+            <button
+              onClick={onMenuClick}
+              aria-label="Open menu"
+              className="p-1.5 -ml-1 text-gray-700 hover:text-black focus:outline-none rounded-lg active:bg-gray-100 transition-colors"
+            >
+              <FiMenu className="w-6 h-6" />
+            </button>
+          )}
 
-        <div className="mtb-brand-logo" onClick={() => navigate('/')}>
-          <span className="mtb-logo-icon">🛍️</span>
-          <span className="mtb-logo-text">Loemart</span>
+          <Link to="/" className="flex items-center gap-1.5 no-underline">
+            <span className="text-xl font-black tracking-tight text-emerald-600">
+              LOEMART
+            </span>
+            <span className="w-1.5 h-1.5 rounded-full bg-amber-500 mb-2"></span>
+          </Link>
         </div>
 
-        <div className="mtb-actions-right">
-          {/* Wishlist */}
-          <button
-            className="mtb-icon-btn"
-            onClick={() => {
-              if (authState.isLoggedIn) navigate('/saved');
-              else navigate('/login', { state: { from: '/saved' } });
-            }}
-            aria-label="Saved Items"
-          >
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              style={{ width: 20, height: 20, minWidth: 20, minHeight: 20, flexShrink: 0 }}
-            >
-              <path d="M20.84 4.61a5.5 5.5 0 0 0-7.78 0L12 5.67l-1.06-1.06a5.5 5.5 0 0 0-7.78 7.78l1.06 1.06L12 21.23l7.78-7.78 1.06-1.06a5.5 5.5 0 0 0 0-7.78z" />
-            </svg>
-          </button>
+        {/* Center: Title (if specified and not on home) */}
+        {title && (
+          <h1 className="text-sm font-semibold text-gray-800 truncate max-w-[140px]">
+            {title}
+          </h1>
+        )}
 
-          {/* Cart */}
-          <button
-            className="mtb-icon-btn mtb-cart-btn"
-            onClick={() => navigate('/cart')}
-            aria-label="Cart"
-            style={{ position: 'relative' }}
+        {/* Right Action Icons */}
+        <div className="flex items-center gap-2">
+          {/* Wishlist Link */}
+          <Link
+            to="/wishlist"
+            aria-label="Wishlist"
+            className="p-2 text-gray-600 hover:text-rose-500 rounded-full hover:bg-gray-50 transition-colors"
           >
-            <svg
-              width="20"
-              height="20"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              style={{ width: 20, height: 20, minWidth: 20, minHeight: 20, flexShrink: 0 }}
-            >
-              <circle cx="9" cy="21" r="1" />
-              <circle cx="20" cy="21" r="1" />
-              <path d="M1 1h4l2.68 13.39a2 2 0 0 0 2 1.61h9.72a2 2 0 0 0 2-1.61L23 6H6" />
-            </svg>
+            <FiHeart className="w-5 h-5" />
+          </Link>
+
+          {/* Cart Icon with Dynamic Badge */}
+          <button
+            onClick={handleCartClick}
+            aria-label="Shopping Cart"
+            className="relative p-2 text-gray-700 hover:text-emerald-600 rounded-full hover:bg-gray-50 transition-colors focus:outline-none"
+          >
+            <FiShoppingBag className="w-5 h-5" />
             {cartCount > 0 && (
-              <span className="mtb-cart-badge">
+              <span className="absolute -top-0.5 -right-0.5 min-w-[18px] h-[18px] px-1 bg-emerald-600 text-white text-[10px] font-bold rounded-full flex items-center justify-center ring-2 ring-white shadow-sm animate-in zoom-in-75">
                 {cartCount > 99 ? '99+' : cartCount}
               </span>
             )}
           </button>
 
-          {/* Account: Avatar when Logged In, Button when Logged Out */}
+          {/* AUTH SECTION: Initials / Avatar dropdown when logged in, Login button when logged out */}
           {authState.isLoggedIn ? (
-            <button
-              className="mtb-icon-btn mtb-avatar-btn"
-              onClick={handleAccountClick}
-              aria-label="Profile"
-              title="My Profile"
-              style={{
-                width: 34,
-                height: 34,
-                borderRadius: '50%',
-                background: '#ff6000',
-                color: '#fff',
-                display: 'flex',
-                alignItems: 'center',
-                justifyContent: 'center',
-                fontWeight: 900,
-                fontSize: '0.82rem',
-                border: 'none',
-                cursor: 'pointer',
-                boxShadow: '0 2px 6px rgba(255, 96, 0, 0.3)',
-              }}
-            >
-              <span className="mtb-avatar-initials">{initials}</span>
-            </button>
+            <div className="relative" ref={profileMenuRef}>
+              <button
+                onClick={() => setShowProfileMenu((prev) => !prev)}
+                className="flex items-center gap-1.5 p-1 rounded-full hover:bg-gray-100 focus:outline-none transition-colors border border-gray-200"
+                aria-label="User Account"
+              >
+                {authState.user?.avatar ? (
+                  <img
+                    src={authState.user.avatar}
+                    alt={authState.user.name || 'User'}
+                    className="w-7 h-7 rounded-full object-cover"
+                  />
+                ) : (
+                  <div className="w-7 h-7 rounded-full bg-emerald-600 text-white font-bold text-xs flex items-center justify-center uppercase shadow-sm">
+                    {getInitials(authState.user)}
+                  </div>
+                )}
+                <FiChevronDown
+                  className={`w-3.5 h-3.5 text-gray-500 transition-transform duration-200 ${
+                    showProfileMenu ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+
+              {/* Profile Dropdown Menu */}
+              {showProfileMenu && (
+                <div className="absolute right-0 mt-2 w-52 bg-white rounded-xl shadow-xl border border-gray-100 py-1.5 z-50 animate-in fade-in slide-in-from-top-2 duration-150">
+                  <div className="px-3.5 py-2 border-b border-gray-100">
+                    <p className="text-xs font-semibold text-gray-800 truncate">
+                      {authState.user?.name || authState.user?.username || 'Customer'}
+                    </p>
+                    <p className="text-[11px] text-gray-500 truncate">
+                      {authState.user?.email || authState.user?.phone || 'Logged in'}
+                    </p>
+                  </div>
+
+                  <Link
+                    to="/profile"
+                    onClick={() => setShowProfileMenu(false)}
+                    className="flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50 hover:text-emerald-600 transition-colors"
+                  >
+                    <FiUser className="w-4 h-4" />
+                    <span>My Account</span>
+                  </Link>
+
+                  <Link
+                    to="/orders"
+                    onClick={() => setShowProfileMenu(false)}
+                    className="flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50 hover:text-emerald-600 transition-colors"
+                  >
+                    <FiPackage className="w-4 h-4" />
+                    <span>My Orders</span>
+                  </Link>
+
+                  <Link
+                    to="/wishlist"
+                    onClick={() => setShowProfileMenu(false)}
+                    className="flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-gray-700 hover:bg-gray-50 hover:text-emerald-600 transition-colors"
+                  >
+                    <FiHeart className="w-4 h-4" />
+                    <span>Wishlist</span>
+                  </Link>
+
+                  <div className="my-1 border-t border-gray-100"></div>
+
+                  <button
+                    onClick={handleLogout}
+                    className="w-full flex items-center gap-2.5 px-3.5 py-2 text-xs font-medium text-rose-600 hover:bg-rose-50 transition-colors text-left"
+                  >
+                    <FiLogOut className="w-4 h-4" />
+                    <span>Sign Out</span>
+                  </button>
+                </div>
+              )}
+            </div>
           ) : (
-            <button
-              className="mtb-auth-btn"
-              onClick={handleAccountClick}
-              aria-label="Login or Register"
+            <Link
+              to="/login"
+              className="inline-flex items-center gap-1 px-3 py-1.5 bg-emerald-600 hover:bg-emerald-700 text-white text-xs font-semibold rounded-lg shadow-sm active:scale-95 transition-all no-underline"
             >
-              Login
-            </button>
+              <FiUser className="w-3.5 h-3.5" />
+              <span>Login</span>
+            </Link>
           )}
         </div>
       </div>
 
-      {/* ── ROW 2: Search ── */}
-      <div className="mtb-row-search">
-        <div
-          className="mtb-search-box"
-          onClick={handleSearchClick}
-          role="button"
-          tabIndex={0}
-          onKeyDown={(e) => {
-            if (e.key === 'Enter' || e.key === ' ') handleSearchClick();
-          }}
-        >
-          <svg
-            width="18"
-            height="18"
-            viewBox="0 0 24 24"
-            fill="none"
-            stroke="currentColor"
-            strokeWidth="2.2"
-            style={{ width: 18, height: 18, minWidth: 18, minHeight: 18, flexShrink: 0 }}
-          >
-            <circle cx="11" cy="11" r="8" />
-            <line x1="21" y1="21" x2="16.65" y2="16.65" />
-          </svg>
-          <span className="mtb-search-placeholder">
-            Search products, brands, campaigns...
-          </span>
-          <button
-            className="mtb-filter-trigger"
-            aria-label="Filters"
-            onClick={(e) => {
-              e.stopPropagation();
-              handleSearchClick();
-            }}
-          >
-            <svg
-              width="18"
-              height="18"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2"
-              style={{ width: 18, height: 18, minWidth: 18, minHeight: 18, flexShrink: 0 }}
+      {/* Search Input Bar */}
+      <div className="px-3.5 pb-2.5 max-w-7xl mx-auto">
+        <form onSubmit={handleSearchSubmit} className="relative w-full">
+          <FiSearch className="absolute left-3 top-1/2 -translate-y-1/2 w-4 h-4 text-gray-400 pointer-events-none" />
+          <input
+            type="search"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            placeholder="Search phones, fashion, groceries..."
+            className="w-full pl-9 pr-8 py-2 bg-gray-50 hover:bg-gray-100/80 focus:bg-white text-xs text-gray-800 placeholder-gray-400 rounded-lg border border-gray-200 focus:outline-none focus:border-emerald-500 focus:ring-1 focus:ring-emerald-500 transition-all"
+          />
+          {searchQuery && (
+            <button
+              type="button"
+              onClick={() => setSearchQuery('')}
+              className="absolute right-2.5 top-1/2 -translate-y-1/2 text-gray-400 hover:text-gray-600 p-0.5"
             >
-              <line x1="4" y1="21" x2="4" y2="14" />
-              <line x1="4" y1="10" x2="4" y2="3" />
-              <line x1="12" y1="21" x2="12" y2="12" />
-              <line x1="12" y1="8" x2="12" y2="3" />
-              <line x1="20" y1="21" x2="20" y2="16" />
-              <line x1="20" y1="12" x2="20" y2="3" />
-              <line x1="1" y1="14" x2="7" y2="14" />
-              <line x1="9" y1="8" x2="15" y2="8" />
-              <line x1="17" y1="16" x2="23" y2="16" />
-            </svg>
-          </button>
-        </div>
-      </div>
-
-      {/* ── ROW 3: Category Pills ── */}
-      <div className="mtb-row-categories">
-        <div className="mtb-cat-scroll">
-          {finalCats.map((cat, idx) => {
-            const isSelected =
-              String(cat).toLowerCase() ===
-              String(activeCategory).toLowerCase();
-            return (
-              <button
-                key={cat || idx}
-                className={`mtb-cat-pill ${isSelected ? 'active' : ''}`}
-                onClick={() => handleCategoryClick(cat)}
-              >
-                {cat}
-              </button>
-            );
-          })}
-        </div>
+              <FiX className="w-3.5 h-3.5" />
+            </button>
+          )}
+        </form>
       </div>
     </header>
   );
-});
-
-export default MobileTopBar;
+}
