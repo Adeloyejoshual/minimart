@@ -9,6 +9,7 @@ import FloatingCartButton from '../components/FloatingCartButton';
 import Footer from '../components/Footer';
 import BottomNav from '../components/BottomNav';
 import AuthLoader from '../components/AuthLoader';
+import MarketHamburgerMenu from '../components/market/MarketHamburgerMenu';
 import {
   formatPrice,
   calcDiscountPct,
@@ -422,9 +423,10 @@ const sectionTitleStyle = { fontSize: '0.95rem', fontWeight: 800, color: '#111' 
 /* ══════════════════════════════════════════════════════════
    PAGE
 ══════════════════════════════════════════════════════════ */
-export default function HomePageMobile() {
+export default function HomePageMobile({ user }) {
   const navigate = useNavigate();
   const { count: cartCount, refreshCart } = useCartCount();
+  const [isMarketMenuOpen, setIsMarketMenuOpen] = useState(false);
 
   const [products, setProducts] = useState([]);
   const [campaigns, setCampaigns] = useState([]);
@@ -713,6 +715,9 @@ export default function HomePageMobile() {
 
   const goSearchFilter = (filter) => () => navigate(`${SEARCH_ROUTE}?filter=${filter}`);
 
+  const openMarketMenu = useCallback(() => setIsMarketMenuOpen(true), []);
+  const closeMarketMenu = useCallback(() => setIsMarketMenuOpen(false), []);
+
   /* ── derived data ── */
   const sections = useMemo(() => partitionAdminProductSections(products), [products]);
 
@@ -750,6 +755,13 @@ export default function HomePageMobile() {
         cartCount={cartCount}
         onSearchClick={() => handleSearchNavigate()}
         onCartClick={handleCartNavigate}
+        onOpenDrawer={openMarketMenu}
+      />
+
+      <MarketHamburgerMenu
+        open={isMarketMenuOpen}
+        onClose={closeMarketMenu}
+        user={user}
       />
 
       <MobileHeroBanner />
