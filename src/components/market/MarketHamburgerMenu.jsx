@@ -1,4 +1,3 @@
-
 import React, { useEffect, useRef } from 'react';
 import { useNavigate, useLocation } from 'react-router-dom';
 import {
@@ -12,7 +11,8 @@ import {
   FiHeart,
   FiUser,
   FiGift,
-  FiTicket,
+  FiAward,
+  FiPercent,
   FiSettings,
   FiHeadphones,
   FiTruck,
@@ -48,9 +48,9 @@ const MENU_SECTIONS = [
     title: 'ACCOUNT & REWARDS',
     items: [
       { label: 'My Profile', path: '/profile', icon: FiUser },
-      { label: 'My Coupons', path: '/coupons', icon: FiTicket },
+      { label: 'My Coupons', path: '/coupons', icon: FiPercent },
       { label: 'Loemart Rewards', path: '/spin', icon: FiGift },
-      { label: 'Leaderboard', path: '/leaderboard', icon: FiGift },
+      { label: 'Leaderboard', path: '/leaderboard', icon: FiAward },
       { label: 'Account Settings', path: '/settings', icon: FiSettings },
     ],
   },
@@ -63,6 +63,11 @@ const MENU_SECTIONS = [
       { label: 'FAQ', path: '/faq', icon: FiHelpCircle },
     ],
   },
+];
+
+const LEGAL_ITEMS = [
+  { label: 'Terms of Service', path: '/terms' },
+  { label: 'Privacy Policy', path: '/privacy' },
 ];
 
 function getUserName(user) {
@@ -79,10 +84,9 @@ function getUserName(user) {
 }
 
 function getInitials(user) {
-  const name = getUserName(user);
-
   if (!user) return 'G';
 
+  const name = getUserName(user);
   const parts = name.trim().split(/\s+/).filter(Boolean);
 
   if (parts.length > 1) {
@@ -102,11 +106,23 @@ export default function MarketHamburgerMenu({
   const location = useLocation();
   const drawerRef = useRef(null);
   const closeButtonRef = useRef(null);
+  const lastPathRef = useRef(location.pathname);
 
   const isLoggedIn = Boolean(user);
 
+  /* Keep the closed drawer out of the tab order and screen readers.
+     Set as a DOM attribute because React 18 does not support `inert`. */
   useEffect(() => {
-    if (!open) return;
+    const el = drawerRef.current;
+    if (!el) return;
+
+    if (open) el.removeAttribute('inert');
+    else el.setAttribute('inert', '');
+  }, [open]);
+
+  /* Lock body scroll, focus the close button, close on Escape. */
+  useEffect(() => {
+    if (!open) return undefined;
 
     const previousOverflow = document.body.style.overflow;
     document.body.style.overflow = 'hidden';
@@ -125,9 +141,14 @@ export default function MarketHamburgerMenu({
     };
   }, [open, onClose]);
 
+  /* Close when the route changes (for example the browser back button).
+     Skips the first render so an open drawer is not closed on mount. */
   useEffect(() => {
-    if (open) onClose?.();
-  }, [location.pathname]);
+    if (lastPathRef.current !== location.pathname) {
+      lastPathRef.current = location.pathname;
+      if (open) onClose?.();
+    }
+  }, [location.pathname, open, onClose]);
 
   const navigateTo = (path) => {
     onClose?.();
@@ -136,12 +157,12 @@ export default function MarketHamburgerMenu({
 
   const isActive = (path) => {
     if (path === '/loemart') {
-      return location.pathname === '/loemart' ||
-        location.pathname === '/';
+      return location.pathname === '/loemart' || location.pathname === '/';
     }
 
-    return location.pathname === path ||
-      location.pathname.startsWith(`${path}/`);
+    return (
+      location.pathname === path || location.pathname.startsWith(`${path}/`)
+    );
   };
 
   const handleLogout = () => {
@@ -170,10 +191,8 @@ export default function MarketHamburgerMenu({
         aria-modal="true"
         aria-label="Loemart Market navigation"
         aria-hidden={!open}
-        inert={!open}
       >
         {/* HEADER */}
-
         <div className="lmm-header">
           <div className="lmm-brand">
             <div className="lmm-brand-logo">L</div>
@@ -183,9 +202,7 @@ export default function MarketHamburgerMenu({
                 Loemart <span>Market</span>
               </span>
 
-              <span className="lmm-brand-tagline">
-                SHOP. PAY. GET DELIVERED.
-              </span>
+              <span className="lmm-brand-tagline">SHOP. PAY. GET DELIVERED.</span>
             </div>
           </div>
 
@@ -201,19 +218,14 @@ export default function MarketHamburgerMenu({
         </div>
 
         {/* USER ACCOUNT */}
-
         <div className="lmm-user-card">
           {isLoggedIn ? (
             <>
               <div className="lmm-user-top">
-                <div className="lmm-avatar">
-                  {getInitials(user)}
-                </div>
+                <div className="lmm-avatar">{getInitials(user)}</div>
 
                 <div className="lmm-user-details">
-                  <span className="lmm-welcome">
-                    Welcome back,
-                  </span>
+                  <span className="lmm-welcome">Welcome back,</span>
 
                   <strong>{getUserName(user)}</strong>
 
@@ -257,7 +269,6 @@ export default function MarketHamburgerMenu({
         </div>
 
         {/* SHOPPING CTA */}
-
         <div className="lmm-shop-cta-wrap">
           <button
             type="button"
@@ -278,15 +289,10 @@ export default function MarketHamburgerMenu({
         </div>
 
         {/* NAVIGATION */}
-
         <nav className="lmm-navigation" aria-label="Market navigation">
           <div className="lmm-navigation-scroll">
-
             {MENU_SECTIONS.map((section) => (
-              <section
-                className="lmm-section"
-                key={section.title}
-              >
+              <section className="lmm-section" key={section.title}>
                 <div className="lmm-section-heading">
                   <span>{section.title}</span>
                   <span className="lmm-section-line" />
@@ -299,7 +305,7 @@ export default function MarketHamburgerMenu({
                   return (
                     <button
                       type="button"
-                      key={item.path}
+                      key={`${section.title}-${item.label}`}
                       className={`lmm-menu-item ${
                         active ? 'lmm-menu-item--active' : ''
                       }`}
@@ -310,14 +316,9 @@ export default function MarketHamburgerMenu({
                         <Icon size={19} />
                       </span>
 
-                      <span className="lmm-menu-label">
-                        {item.label}
-                      </span>
+                      <span className="lmm-menu-label">{item.label}</span>
 
-                      <FiChevronRight
-                        className="lmm-menu-arrow"
-                        size={16}
-                      />
+                      <FiChevronRight className="lmm-menu-arrow" size={16} />
                     </button>
                   );
                 })}
@@ -325,36 +326,26 @@ export default function MarketHamburgerMenu({
             ))}
 
             {/* LEGAL */}
-
             <section className="lmm-section">
               <div className="lmm-section-heading">
                 <span>INFORMATION</span>
                 <span className="lmm-section-line" />
               </div>
 
-              <button
-                type="button"
-                className="lmm-menu-item"
-                onClick={() => navigateTo('/terms')}
-              >
-                <span className="lmm-menu-icon">
-                  <FiFileText size={19} />
-                </span>
-                <span className="lmm-menu-label">Terms of Service</span>
-                <FiChevronRight className="lmm-menu-arrow" />
-              </button>
-
-              <button
-                type="button"
-                className="lmm-menu-item"
-                onClick={() => navigateTo('/privacy')}
-              >
-                <span className="lmm-menu-icon">
-                  <FiFileText size={19} />
-                </span>
-                <span className="lmm-menu-label">Privacy Policy</span>
-                <FiChevronRight className="lmm-menu-arrow" />
-              </button>
+              {LEGAL_ITEMS.map((item) => (
+                <button
+                  type="button"
+                  key={item.path}
+                  className="lmm-menu-item"
+                  onClick={() => navigateTo(item.path)}
+                >
+                  <span className="lmm-menu-icon">
+                    <FiFileText size={19} />
+                  </span>
+                  <span className="lmm-menu-label">{item.label}</span>
+                  <FiChevronRight className="lmm-menu-arrow" size={16} />
+                </button>
+              ))}
             </section>
 
             {isLoggedIn && typeof onLogout === 'function' && (
@@ -371,7 +362,6 @@ export default function MarketHamburgerMenu({
         </nav>
 
         {/* FOOTER */}
-
         <div className="lmm-footer">
           <div className="lmm-footer-divider" />
 
@@ -380,9 +370,7 @@ export default function MarketHamburgerMenu({
             <span>Buy. Sell. Connect. Grow.</span>
           </div>
 
-          <p>
-            © {new Date().getFullYear()} Loemart Technologies
-          </p>
+          <p>© {new Date().getFullYear()} Loemart Technologies</p>
         </div>
       </aside>
     </>
