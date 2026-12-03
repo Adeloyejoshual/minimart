@@ -5,7 +5,10 @@ import './styles/MobileTopBar.css';
 /* ══════════════════════════════════════════════════════════
    Deep Storage & Auth Scanner
    ══════════════════════════════════════════════════════════ */
+/* App.jsx stores the buyer session under marketplace_token,
+   so it is checked first. Legacy keys remain as fallbacks. */
 const TOKEN_KEYS = [
+  'marketplace_token',
   'token',
   'buyer_token',
   'auth_token',
@@ -110,7 +113,9 @@ function scanAuthSync() {
 
   if (!foundToken && typeof document !== 'undefined' && document.cookie) {
     try {
-      const match = document.cookie.match(/(?:^|;\s*)(?:token|jwt|access_token|buyer_token)=([^;]+)/);
+      const match = document.cookie.match(
+        /(?:^|;\s*)(?:marketplace_token|token|jwt|access_token|buyer_token)=([^;]+)/
+      );
       if (match && match[1]) foundToken = cleanToken(decodeURIComponent(match[1]));
     } catch {}
   }
@@ -228,7 +233,7 @@ const MobileTopBar = forwardRef(function MobileTopBar(
     }
   };
 
-  // ✅ Fixed: Navigates to `/shop/cart` (matching MarketDetailHeader)
+  // Navigates to `/shop/cart` (matching MarketDetailHeader)
   const handleCartClick = (e) => {
     e?.preventDefault();
     if (typeof onCartClick === 'function') {
