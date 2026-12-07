@@ -1,1035 +1,1012 @@
-import { useState, useEffect, useCallback, useRef, memo } from "react";
-import { useNavigate } from "react-router-dom";
-
-/* ── Components (never inlined) ─────────────────────────────── */
-import Footer from "../components/Footer";
-import BottomNav from "../components/BottomNav";
-import FloatingCartButton from "../components/FloatingCartButton";
-
-/* ── Mobile helpers (Code 1 data layer) ─────────────────────── */
+import React, { useState, useEffect, useRef, useCallback, useMemo } from 'react';
+import { useNavigate } from 'react-router-dom';
+import MobileTopBar from '../loemart/mobile/MobileTopBar';
+import MobileHeroBanner from '../loemart/mobile/MobileHeroBanner';
+import MobileCampaignSpotlight from '../loemart/mobile/MobileCampaignSpotlight';
+import MasonryCard from '../loemart/mobile/MasonryCard';
+import VariantBottomSheet from '../pages/MarketDetail/VariantBottomSheet';
+import FloatingCartButton from '../components/FloatingCartButton';
+import Footer from '../components/Footer';
+import BottomNav from '../components/BottomNav';
+import AuthLoader from '../components/AuthLoader';
+import MarketHamburgerMenu from '../components/market/MarketHamburgerMenu';
 import {
-  fetchProductsPage,
-  fetchCampaigns,
   formatPrice,
   calcDiscountPct,
   primaryImg,
   getProductPath,
-} from "../loemart/mobile/mobileHelpers";
+  fetchCategories,
+  getMidnightWATTimeLeft,
+  partitionAdminProductSections,
+  fetchProductsPage,
+  fetchCampaigns,
+} from '../loemart/mobile/mobileHelpers';
+import '../styles/Minimart.css';
 
-/* ── Styles ──────────────────────────────────────────────────── */
-import "../styles/Testpage.css";
+/* ══════════════════════════════════════════════════════════
+   CONFIG
+   30 + 30 + 30 = 90 products per page block
+══════════════════════════════════════════════════════════ */
+const PAGE_LIMIT = 30;
+const PAGES_PER_BLOCK = 3;
+const BLOCK_SIZE = PAGE_LIMIT * PAGES_PER_BLOCK;
+const SORT_MODE = 'random';
 
-/* ================================================================
-   CONSTANTS
-   ================================================================ */
+const SEARCH_ROUTE = '/m/search';
+const CART_ROUTE = '/shop/cart'; // the real cart route in App.jsx
 
-// TODO: Verify BASE_URL matches your actual backend origin.
-const BASE_URL = import.meta.env.VITE_API_URL || "https://api.loemart.com";
-const API = `${BASE_URL}/api`;
+const CART_POLL_MS = 15000;
 
-const ROUTES = {
-  home: "/loemart",
-  cart: "/cart",
-  login: "/login",
-  signup: "/signup",
-  account: "/account",
-  local: "/nearby",
-  market: "/trending",
-  deals: "/deals",
-  latest: "/latest",
-  sell: "/minimart/add",
-  search: "/search",
-  product: "/product",
-  campaign: "/campaign",
-  category: "/search",
-  // TODO: Verify the actual Local listing detail route
-  localListing: "/nearby/listing",
-};
-
-// TODO: Verify these keys match your real authentication system.
-const AUTH_TOKEN_KEYS = [
-  "token",
-  "buyer_token",
-  "auth_token",
-  "access_token",
-  "lm_token",
-  "jwt",
-];
-
-// Only enable the countdown when flash deals genuinely expire at
-// midnight WAT.  Set to true once the promotion schedule is real.
-const DEALS_HAVE_MIDNIGHT_EXPIRY = false;
-
-const CATEGORIES = [
-  { icon: "📱", label: "Phones & Tablets", slug: "phones" },
-  { icon: "💻", label: "Computers", slug: "computers" },
-  { icon: "🎧", label: "Electronics", slug: "electronics" },
-  { icon: "👗", label: "Fashion", slug: "fashion" },
-  { icon: "🏠", label: "Home & Living", slug: "home" },
-  { icon: "🛒", label: "Groceries", slug: "groceries" },
-  { icon: "💄", label: "Beauty", slug: "beauty" },
-  { icon: "🚗", label: "Automotive", slug: "automotive" },
-];
-
-const BENEFITS = [
-  {
-    icon: "🔄",
-    title: "More Ways to Shop",
-    text: "Browse local listings or shop online with checkout — one platform, two experiences.",
-  },
-  {
-    icon: "🤝",
-    title: "Connect with Sellers",
-    text: "Chat directly with nearby sellers or buy from verified Market stores.",
-  },
-  {
-    icon: "🚚",
-    title: "Managed Delivery",
-    text: "Loemart handles logistics for Market orders so you don't have to.",
-  },
-  {
-    icon: "🌍",
-    title: "Built for Local Commerce",
-    text: "Designed for African businesses, from small vendors to growing brands.",
-  },
-];
-
-/* ================================================================
+/* ══════════════════════════════════════════════════════════
    HELPERS
-   ================================================================ */
+══════════════════════════════════════════════════════════ */
+const makeSeed = () =>
+  Math.random().toString(36).slice(2, 10) + Date.now().toString(36);
+
+const productKey = (p) =>
+  String(p?.id ?? p?.product_id ?? p?._id ?? p?.slug ?? '');
+
+function mergeUnique(prev, incoming) {
+  const seen = new Set(prev.map(productKey));
+  const out = [...prev];
+  for (const item of incoming) {
+    const k = productKey(item);
+    if (!k || seen.has(k)) continue;
+    seen.add(k);
+    out.push(item);
+  }
+  return out;
+}
+
+function readStore(key) {
+  try {
+    return localStorage.getItem(key) || sessionStorage.getItem(key);
+  } catch {
+    return null;
+  }
+}
+
+/* App.jsx stores the buyer session under marketplace_token,
+   so it is checked first. Legacy keys remain as fallbacks. */
+const AUTH_TOKEN_KEYS = [
+  'marketplace_token',
+  'token',
+  'buyer_token',
+  'auth_token',
+  'access_token',
+  'lm_token',
+  'lm-token',
+  'jwt',
+];
 
 function getAuthToken() {
-  try {
-    for (const key of AUTH_TOKEN_KEYS) {
-      const v = localStorage.getItem(key);
-      if (v) return v;
-    }
-  } catch {
-    /* storage blocked */
+  for (const k of AUTH_TOKEN_KEYS) {
+    const val = readStore(k);
+    if (val && val !== 'null' && val !== 'undefined') return val;
   }
   return null;
 }
 
-function isLoggedIn() {
-  return !!getAuthToken();
-}
+/* Sums item quantities from any of the cart shapes we have seen. */
+function extractCartTotal(payload) {
+  if (!payload) return 0;
+  if (typeof payload === 'number') return payload;
 
-function readGuestCount() {
-  try {
-    const raw = localStorage.getItem("guest_cart");
-    if (!raw) return 0;
-    const items = JSON.parse(raw);
-    return Array.isArray(items)
-      ? items.reduce((s, i) => s + (i.qty || 1), 0)
-      : 0;
-  } catch {
-    return 0;
-  }
-}
+  const sumItems = (items) =>
+    items.reduce((sum, item) => {
+      const q = Number(item?.quantity ?? item?.qty ?? item?.count ?? 1);
+      return sum + (Number.isFinite(q) && q > 0 ? q : 1);
+    }, 0);
 
-function normalizeProduct(raw) {
-  if (!raw || typeof raw !== "object") return null;
-  const id = raw.id ?? raw.product_id ?? raw._id ?? raw.uuid;
-  if (!id) return null;
+  if (Array.isArray(payload)) return sumItems(payload);
 
-  const title =
-    raw.title ?? raw.name ?? raw.product_name ?? "Untitled Product";
-  const price = Number(raw.price ?? raw.current_price ?? raw.amount ?? 0);
-  const oldPrice = Number(
-    raw.old_price ?? raw.original_price ?? raw.compare_at_price ?? 0
-  );
-  const images = Array.isArray(raw.images)
-    ? raw.images
-    : raw.image
-      ? [raw.image]
-      : raw.thumbnail
-        ? [raw.thumbnail]
-        : [];
-  const image =
-    primaryImg?.(raw) ?? images[0] ?? raw.image ?? raw.thumbnail ?? "";
+  if (typeof payload === 'object') {
+    const direct =
+      payload.total_qty ??
+      payload.total_quantity ??
+      payload.totalQty ??
+      payload.item_count ??
+      payload.itemCount ??
+      payload.total_items;
 
-  return {
-    id,
-    title,
-    price,
-    oldPrice: oldPrice > price ? oldPrice : 0,
-    image,
-    images,
-    slug: raw.slug ?? raw.product_slug ?? String(id),
-    is_promoted: Boolean(raw.is_promoted ?? raw.featured ?? raw.promoted),
-    location_city: raw.location_city ?? raw.city ?? "",
-    seller_name: raw.seller_name ?? raw.shop_name ?? raw.vendor ?? "",
-    banner_image: raw.banner_image ?? raw.campaign_image ?? "",
-  };
-}
-
-function extractProducts(data) {
-  if (Array.isArray(data)) return data;
-  if (Array.isArray(data?.products)) return data.products;
-  if (Array.isArray(data?.data)) return data.data;
-  if (Array.isArray(data?.items)) return data.items;
-  if (Array.isArray(data?.data?.products)) return data.data.products;
-  if (Array.isArray(data?.data?.data)) return data.data.data;
-  return [];
-}
-
-function getMidnightWATTimeLeft() {
-  const now = new Date();
-  const wat = new Date(
-    now.toLocaleString("en-US", { timeZone: "Africa/Lagos" })
-  );
-  const midnight = new Date(wat);
-  midnight.setHours(24, 0, 0, 0);
-  const diff = midnight - wat;
-  if (diff <= 0) return "00:00:00";
-  const h = String(Math.floor(diff / 3600000)).padStart(2, "0");
-  const m = String(Math.floor((diff % 3600000) / 60000)).padStart(2, "0");
-  const s = String(Math.floor((diff % 60000) / 1000)).padStart(2, "0");
-  return `${h}:${m}:${s}`;
-}
-
-/* ================================================================
-   SMALL PRESENTATIONAL COMPONENTS
-   ================================================================ */
-
-const MarketplaceCard = memo(function MarketplaceCard({ type, onClick }) {
-  const isLocal = type === "local";
-  const handleKey = (e) => {
-    if (e.key === "Enter" || e.key === " ") {
-      e.preventDefault();
-      onClick();
+    if (direct !== undefined && Number.isFinite(Number(direct))) {
+      return Number(direct);
     }
-  };
 
+    const items =
+      payload.items ||
+      payload.data?.items ||
+      payload.cart?.items ||
+      payload.cart ||
+      payload.products;
+
+    if (Array.isArray(items)) return sumItems(items);
+  }
+  return 0;
+}
+
+const LOCAL_CART_KEYS = [
+  'mm_cart',
+  'lm-cart',
+  'lm_cart',
+  'cart',
+  'loemart_cart',
+  'loemart-cart',
+  'cart_items',
+];
+
+const CART_EVENTS = [
+  'cart-updated',
+  'cart:updated',
+  'cart_updated',
+  'cart-changed',
+  'cartChanged',
+  'storage',
+  'focus',
+];
+
+/* ══════════════════════════════════════════════════════════
+   useCartCount
+   Logged-in buyers: the server cart is the source of truth.
+   Guests: the local cart. Polls only while the tab is visible.
+══════════════════════════════════════════════════════════ */
+function useCartCount() {
+  const [count, setCount] = useState(0);
+
+  const refreshCart = useCallback(async () => {
+    let localCount = 0;
+
+    for (const key of LOCAL_CART_KEYS) {
+      try {
+        const raw = readStore(key);
+        if (!raw) continue;
+        const c = extractCartTotal(JSON.parse(raw));
+        if (c > localCount) localCount = c;
+      } catch {
+        /* ignore malformed cart data */
+      }
+    }
+
+    const token = getAuthToken();
+
+    if (!token) {
+      setCount(localCount);
+      return;
+    }
+
+    try {
+      const res = await fetch('/api/cart', {
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${token}`,
+        },
+        credentials: 'include',
+      });
+
+      if (res.ok) {
+        const json = await res.json();
+        const payload = json?.data?.data || json?.data || json?.cart || json;
+        setCount(extractCartTotal(payload));
+        return;
+      }
+    } catch {
+      /* fall through to local count */
+    }
+
+    setCount(localCount);
+  }, []);
+
+  useEffect(() => {
+    refreshCart();
+
+    CART_EVENTS.forEach((ev) => window.addEventListener(ev, refreshCart));
+
+    const interval = setInterval(() => {
+      if (document.visibilityState === 'visible') refreshCart();
+    }, CART_POLL_MS);
+
+    return () => {
+      CART_EVENTS.forEach((ev) => window.removeEventListener(ev, refreshCart));
+      clearInterval(interval);
+    };
+  }, [refreshCart]);
+
+  return { count, refreshCart };
+}
+
+/* ══════════════════════════════════════════════════════════
+   STYLES
+══════════════════════════════════════════════════════════ */
+const sectionCardStyle = {
+  margin: 12,
+  padding: 14,
+  background: '#fff',
+  borderRadius: 14,
+  boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
+};
+
+const sectionHeaderStyle = {
+  display: 'flex',
+  justifyContent: 'space-between',
+  alignItems: 'center',
+  marginBottom: 12,
+};
+
+const hScrollStyle = {
+  display: 'flex',
+  gap: 10,
+  overflowX: 'auto',
+  paddingBottom: 4,
+  scrollbarWidth: 'none',
+  WebkitOverflowScrolling: 'touch',
+};
+
+const seeAllBtnStyle = {
+  background: 'none',
+  border: 'none',
+  color: '#ff6000',
+  fontWeight: 800,
+  fontSize: '0.8rem',
+  cursor: 'pointer',
+};
+
+const railCardStyle = {
+  flex: '0 0 148px',
+  width: 148,
+  cursor: 'pointer',
+  background: '#fff',
+  borderRadius: 12,
+  border: '1px solid #eef0f4',
+  overflow: 'hidden',
+  boxShadow: '0 2px 6px rgba(0,0,0,0.03)',
+};
+
+const pagerBtnBase = {
+  borderRadius: 12,
+  padding: '13px 20px',
+  fontWeight: 900,
+  fontSize: '0.9rem',
+  transition: 'all 0.2s ease',
+};
+
+/* ══════════════════════════════════════════════════════════
+   SMALL COMPONENTS
+══════════════════════════════════════════════════════════ */
+function InlineSpinner({ label = 'Loading 30 more products…' }) {
   return (
     <div
-      className={`lm-market-card ${isLocal ? "lm-local" : "lm-market"}`}
-      role="button"
-      tabIndex={0}
-      onClick={onClick}
-      onKeyDown={handleKey}
-      aria-label={
-        isLocal
-          ? "Loemart Local — Discover nearby listings and connect directly with sellers."
-          : "Loemart Market — Shop products online with checkout and Managed Delivery."
-      }
-    >
-      <div>
-        <span className="lm-card-tag">{isLocal ? "Nearby" : "Online"}</span>
-        <div className="lm-card-icon">{isLocal ? "📍" : "🛍️"}</div>
-        <h2>{isLocal ? "Loemart Local" : "Loemart Market"}</h2>
-        <p>
-          {isLocal
-            ? "Discover nearby listings and connect directly with sellers in your area."
-            : "Shop products online with checkout and Managed Delivery by Loemart."}
-        </p>
-      </div>
-      <div className="lm-card-bottom">
-        <span className="lm-card-btn">
-          {isLocal ? "Explore Local" : "Shop Market"}
-        </span>
-        <span className="lm-arrow">→</span>
-      </div>
-    </div>
-  );
-});
-
-function ProductCard({ product, onClick, source }) {
-  const discount =
-    calcDiscountPct?.(product.oldPrice, product.price) ?? 0;
-  const imgSrc = product.image || "/placeholder-product.svg";
-  const priceLabel = `${formatPrice?.(product.price) ?? `₦${product.price}`}${
-    discount > 0 ? ` (${discount}% off)` : ""
-  }`;
-
-  return (
-    <article
-      className={`lm-pcard${source === "local" ? " lm-pcard--local" : ""}`}
-      onClick={() => onClick(product)}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onClick(product);
-        }
+      role="status"
+      style={{
+        display: 'flex',
+        flexDirection: 'column',
+        justifyContent: 'center',
+        alignItems: 'center',
+        padding: '24px 0',
+        minHeight: 80,
+        gap: 10,
       }}
-      role="button"
-      tabIndex={0}
-      aria-label={`${product.title}, ${priceLabel}`}
     >
-      <div className="lm-pcard-img-wrap">
-        <img
-          className="lm-pcard-img"
-          src={imgSrc}
-          alt={product.title}
-          loading="lazy"
-        />
-        {discount > 0 && (
-          <span className="lm-pcard-disc">-{discount}%</span>
-        )}
-        {product.is_promoted && source === "market" && (
-          <span className="lm-pcard-promo">⭐ Featured</span>
-        )}
-        {source === "local" && product.location_city && (
-          <span className="lm-pcard-loc">📍 {product.location_city}</span>
-        )}
-      </div>
-      <div className="lm-pcard-body">
-        <h3 className="lm-pcard-title">{product.title}</h3>
-        <div className="lm-pcard-pricing">
-          <span className="lm-pcard-price">
-            {formatPrice?.(product.price) ?? `₦${product.price}`}
-          </span>
-          {product.oldPrice > 0 && (
-            <span className="lm-pcard-old">
-              {formatPrice?.(product.oldPrice) ?? `₦${product.oldPrice}`}
-            </span>
-          )}
-        </div>
-        {product.seller_name && (
-          <p className="lm-pcard-seller">by {product.seller_name}</p>
-        )}
-      </div>
-    </article>
-  );
-}
-
-function SkeletonGrid({ count = 8, scroll = false }) {
-  return (
-    <div className={`lm-pgrid${scroll ? " lm-pgrid--scroll" : ""}`}>
-      {Array.from({ length: count }, (_, i) => (
-        <div key={i} className="lm-pcard lm-pcard--skeleton">
-          <div className="lm-pcard-img-wrap lm-shimmer" />
-          <div className="lm-pcard-body">
-            <div className="lm-shimmer" style={{ height: 14, marginBottom: 8 }} />
-            <div className="lm-shimmer" style={{ height: 14, width: "60%" }} />
-          </div>
-        </div>
-      ))}
+      <div
+        style={{
+          width: 30,
+          height: 30,
+          border: '3px solid #e9ecef',
+          borderTop: '3px solid #ff6000',
+          borderRadius: '50%',
+          animation: 'lm-auth-spin .7s linear infinite',
+        }}
+      />
+      <span style={{ color: '#888', fontSize: '0.82rem', fontWeight: 600 }}>
+        {label}
+      </span>
     </div>
   );
 }
 
-/* ================================================================
-   MAIN PAGE
-   ================================================================ */
+/* One rail component replaces the three copy-pasted sections. */
+function ProductRail({ title, items, onItemClick, onSeeAll, seeAllLabel = 'View All', headerExtra, limit }) {
+  if (!items || items.length === 0) return null;
+  const visible = limit ? items.slice(0, limit) : items;
 
-export default function Testpage() {
+  return (
+    <section className="mdp-psec" style={sectionCardStyle}>
+      <div style={sectionHeaderStyle}>
+        <div style={{ display: 'flex', alignItems: 'center', gap: 8 }}>
+          {title}
+          {headerExtra}
+        </div>
+        <button type="button" onClick={onSeeAll} style={seeAllBtnStyle}>
+          {seeAllLabel}
+        </button>
+      </div>
+
+      <div style={hScrollStyle}>
+        {visible.map((item) => {
+          const imgUrl = primaryImg(item.primaryImg || item.images || item.image_url, item);
+          const price = item.price ?? item.selling_price ?? item.sale_price;
+          const oldPrice =
+            item.oldPrice ?? item.old_price ?? item.original_price ?? item.regular_price;
+          const discount = calcDiscountPct(price, oldPrice);
+          const name = item.title || item.name || 'Product';
+
+          return (
+            <div
+              key={productKey(item)}
+              role="button"
+              tabIndex={0}
+              onClick={() => onItemClick(item)}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  onItemClick(item);
+                }
+              }}
+              style={railCardStyle}
+            >
+              <div
+                style={{
+                  width: '100%',
+                  aspectRatio: '1/1',
+                  background: '#f8f9fc',
+                  position: 'relative',
+                  display: 'flex',
+                  alignItems: 'center',
+                  justifyContent: 'center',
+                  padding: 6,
+                  boxSizing: 'border-box',
+                }}
+              >
+                <img
+                  src={imgUrl}
+                  alt={name}
+                  loading="lazy"
+                  style={{ maxWidth: '100%', maxHeight: '100%', objectFit: 'contain' }}
+                />
+                {discount > 0 && (
+                  <span
+                    style={{
+                      position: 'absolute',
+                      top: 6,
+                      left: 6,
+                      background: '#ff6000',
+                      color: '#fff',
+                      fontSize: '0.62rem',
+                      fontWeight: 900,
+                      padding: '2px 5px',
+                      borderRadius: 4,
+                    }}
+                  >
+                    -{discount}%
+                  </span>
+                )}
+              </div>
+              <div style={{ padding: '8px 10px' }}>
+                <p
+                  style={{
+                    fontSize: '0.75rem',
+                    fontWeight: 600,
+                    margin: '0 0 4px',
+                    whiteSpace: 'nowrap',
+                    overflow: 'hidden',
+                    textOverflow: 'ellipsis',
+                    color: '#111',
+                  }}
+                >
+                  {name}
+                </p>
+                <p style={{ fontSize: '0.85rem', fontWeight: 900, color: '#ff6000', margin: 0 }}>
+                  {formatPrice(price)}
+                </p>
+                {discount > 0 && (
+                  <p
+                    style={{
+                      fontSize: '0.68rem',
+                      color: '#999',
+                      textDecoration: 'line-through',
+                      margin: '2px 0 0',
+                    }}
+                  >
+                    {formatPrice(oldPrice)}
+                  </p>
+                )}
+              </div>
+            </div>
+          );
+        })}
+      </div>
+    </section>
+  );
+}
+
+const sectionTitleStyle = { fontSize: '0.95rem', fontWeight: 800, color: '#111' };
+
+/* ══════════════════════════════════════════════════════════
+   PAGE
+══════════════════════════════════════════════════════════ */
+export default function HomePageMobile({ user }) {
   const navigate = useNavigate();
+  const { count: cartCount, refreshCart } = useCartCount();
+  const [isMarketMenuOpen, setIsMarketMenuOpen] = useState(false);
 
-  /* ── state ──────────────────────────────────────────────── */
-  const [marketProducts, setMarketProducts] = useState([]);
-  const [localProducts, setLocalProducts] = useState([]);
+  const [products, setProducts] = useState([]);
   const [campaigns, setCampaigns] = useState([]);
+  const [categories, setCategories] = useState([]);
+  const [activeCategory, setActiveCategory] = useState('All');
   const [loading, setLoading] = useState(true);
-  const [menuOpen, setMenuOpen] = useState(false);
-  const [searchQuery, setSearchQuery] = useState("");
-  const [countdown, setCountdown] = useState("00:00:00");
+  const [initialLoaded, setInitialLoaded] = useState(false);
+  const [timeLeft, setTimeLeft] = useState({ hours: '00', minutes: '00', seconds: '00' });
+
+  const [blockIndex, setBlockIndex] = useState(0);
+  const [totalProducts, setTotalProducts] = useState(null);
+  const [pagesLoaded, setPagesLoaded] = useState(0);
+  const [hasMore, setHasMore] = useState(true);
+  const [loadingMore, setLoadingMore] = useState(false);
   const [showScrollTop, setShowScrollTop] = useState(false);
-  const [cartCount, setCartCount] = useState(0);
 
-  const menuBtnRef = useRef(null);
+  const nextPageRef = useRef(1);
+  const seedRef = useRef(makeSeed());
+  const loadingRef = useRef(false);
+  const sentinelRef = useRef(null);
+  const blocksCacheRef = useRef({});
+  const apiCategoriesRef = useRef(false);
+  const productsRef = useRef([]);
 
-  /* ── data fetching ──────────────────────────────────────── */
+  const headerRef = useRef(null);
+  const [headerHeight, setHeaderHeight] = useState(160);
+
+  const [variantProduct, setVariantProduct] = useState(null);
+  const [isVariantSheetOpen, setIsVariantSheetOpen] = useState(false);
+
+  /* Auto-load runs for batches 2 and 3 only, then the pager takes over. */
+  const canAutoLoad =
+    hasMore && pagesLoaded > 0 && pagesLoaded < PAGES_PER_BLOCK && !loading;
+
+  const blockEnded = pagesLoaded >= PAGES_PER_BLOCK || !hasMore;
+
+  const totalBlocks =
+    totalProducts != null ? Math.max(1, Math.ceil(totalProducts / BLOCK_SIZE)) : null;
+
+  /* ── keep a ref of products for async callbacks ── */
   useEffect(() => {
-    let cancelled = false;
+    productsRef.current = products;
+  }, [products]);
 
-    async function load() {
-      try {
-        const mktRaw = await fetchProductsPage?.(1, 24);
-        const mktArr = extractProducts(mktRaw)
-          .map(normalizeProduct)
-          .filter(Boolean);
+  /* ── measure sticky header ── */
+  useEffect(() => {
+    const el = headerRef.current;
+    if (!el) return;
 
-        let locArr = [];
-        try {
-          const locRes = await fetch(`${API}/listings?limit=12`);
-          if (locRes.ok) {
-            const locData = await locRes.json();
-            locArr = extractProducts(locData)
-              .map(normalizeProduct)
-              .filter(Boolean);
-          }
-        } catch {
-          /* Local endpoint may not exist yet */
-        }
-
-        let campArr = [];
-        try {
-          const campRaw = await fetchCampaigns?.();
-          if (Array.isArray(campRaw)) {
-            campArr = campRaw;
-          } else if (campRaw?.data) {
-            campArr = Array.isArray(campRaw.data)
-              ? campRaw.data
-              : [campRaw.data];
-          }
-        } catch {
-          /* campaigns optional */
-        }
-
-        if (!cancelled) {
-          setMarketProducts(mktArr);
-          setLocalProducts(locArr);
-          setCampaigns(campArr);
-        }
-      } catch (err) {
-        console.error("[Testpage] data load error", err);
-      } finally {
-        if (!cancelled) setLoading(false);
-      }
-    }
-
-    load();
-    return () => {
-      cancelled = true;
+    const measure = () => {
+      const h = el.offsetHeight;
+      if (h > 0) setHeaderHeight(h);
     };
-  }, []);
 
-  /* ── cart count (FIX 5: uses API base, not bare /api) ──── */
-  useEffect(() => {
-    let cancelled = false;
+    measure();
+    const ro = new ResizeObserver(measure);
+    ro.observe(el);
+    window.addEventListener('resize', measure);
 
-    async function loadCart() {
-      const token = getAuthToken();
-      const headers = { "Content-Type": "application/json" };
-      if (token) headers.Authorization = `Bearer ${token}`;
-
-      try {
-        const res = await fetch(`${API}/cart`, {
-          headers,
-          credentials: "include",
-        });
-
-        if (!res.ok) {
-          if (!cancelled) setCartCount(readGuestCount());
-          return;
-        }
-
-        const data = await res.json();
-        const items =
-          data?.items ?? data?.data?.items ?? data?.cart ?? [];
-        const count = Array.isArray(items)
-          ? items.reduce(
-              (s, i) => s + (i.qty || i.quantity || 1),
-              0
-            )
-          : 0;
-        if (!cancelled) setCartCount(count);
-      } catch {
-        if (!cancelled) setCartCount(readGuestCount());
-      }
-    }
-
-    loadCart();
     return () => {
-      cancelled = true;
+      ro.disconnect();
+      window.removeEventListener('resize', measure);
     };
-  }, []);
+  }, [initialLoaded]);
 
-  /* ── countdown (FIX 3: only when real schedule exists) ─── */
+  /* ── flash sale countdown ── */
   useEffect(() => {
-    if (!DEALS_HAVE_MIDNIGHT_EXPIRY) return;
-    setCountdown(getMidnightWATTimeLeft());
-    const id = setInterval(
-      () => setCountdown(getMidnightWATTimeLeft()),
-      1000
-    );
+    const tick = () => setTimeLeft(getMidnightWATTimeLeft());
+    tick();
+    const id = setInterval(tick, 1000);
     return () => clearInterval(id);
   }, []);
 
-  /* ── scroll-to-top visibility ───────────────────────────── */
+  /* ── scroll-to-top button visibility ── */
   useEffect(() => {
-    const onScroll = () => setShowScrollTop(window.scrollY > 600);
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => window.removeEventListener("scroll", onScroll);
+    const onScroll = () => setShowScrollTop(window.scrollY > 500);
+    window.addEventListener('scroll', onScroll, { passive: true });
+    return () => window.removeEventListener('scroll', onScroll);
   }, []);
 
-  /* ── mobile drawer (FIX 7: Escape, scroll lock, focus) ─── */
+  /* ── cache the current block so Previous is instant ── */
   useEffect(() => {
-    if (!menuOpen) return;
-
-    const prevOverflow = document.body.style.overflow;
-    document.body.style.overflow = "hidden";
-
-    requestAnimationFrame(() => {
-      const drawer = document.querySelector(".lm-mobile-drawer");
-      if (drawer) {
-        const focusable = drawer.querySelectorAll(
-          'button, a, [tabindex]:not([tabindex="-1"])'
-        );
-        if (focusable.length) focusable[0].focus();
-      }
-    });
-
-    const onKey = (e) => {
-      if (e.key === "Escape") setMenuOpen(false);
+    if (loading || products.length === 0) return;
+    blocksCacheRef.current[blockIndex] = {
+      products,
+      pagesLoaded,
+      hasMore,
+      nextPage: nextPageRef.current,
     };
-    document.addEventListener("keydown", onKey);
+  }, [products, pagesLoaded, hasMore, loading, blockIndex]);
+
+  const absorbCategories = useCallback((items) => {
+    if (apiCategoriesRef.current) return;
+    const found = items.map((p) => p.category || p.category_name).filter(Boolean);
+    if (!found.length) return;
+    setCategories((prev) => Array.from(new Set([...prev, ...found])));
+  }, []);
+
+  /* ── load a block (its first 30 products) ── */
+  const loadBlock = useCallback(
+    async (b) => {
+      window.scrollTo({ top: 0, behavior: 'auto' });
+      setBlockIndex(b);
+
+      const cached = blocksCacheRef.current[b];
+      if (cached?.products?.length > 0) {
+        setProducts(cached.products);
+        setPagesLoaded(cached.pagesLoaded);
+        setHasMore(cached.hasMore);
+        nextPageRef.current = cached.nextPage;
+        setLoading(false);
+        return;
+      }
+
+      setProducts([]);
+      setPagesLoaded(0);
+      setHasMore(true);
+      setLoading(true);
+      loadingRef.current = true;
+
+      const firstApiPage = b * PAGES_PER_BLOCK + 1;
+      nextPageRef.current = firstApiPage;
+
+      try {
+        const result = await fetchProductsPage(
+          firstApiPage,
+          PAGE_LIMIT,
+          SORT_MODE,
+          seedRef.current
+        );
+        const incoming = Array.isArray(result?.products) ? result.products : [];
+
+        if (incoming.length === 0) {
+          setHasMore(false);
+        } else {
+          setProducts(mergeUnique([], incoming));
+          nextPageRef.current = firstApiPage + 1;
+          setPagesLoaded(1);
+          setHasMore(result.hasMore);
+          if (result.total != null) setTotalProducts(result.total);
+          absorbCategories(incoming);
+        }
+      } catch (err) {
+        console.error('Failed to load block:', err);
+        setHasMore(false);
+      } finally {
+        loadingRef.current = false;
+        setLoading(false);
+        setInitialLoaded(true);
+      }
+    },
+    [absorbCategories]
+  );
+
+  /* ── initial load ── */
+  useEffect(() => {
+    let isMounted = true;
+
+    (async () => {
+      const [rawCampaigns, apiCategories] = await Promise.all([
+        fetchCampaigns().catch(() => []),
+        fetchCategories().catch(() => []),
+      ]);
+      if (!isMounted) return;
+
+      setCampaigns(Array.isArray(rawCampaigns) ? rawCampaigns : []);
+
+      if (apiCategories?.length > 0) {
+        apiCategoriesRef.current = true;
+        setCategories(apiCategories);
+      }
+    })();
+
+    loadBlock(0);
 
     return () => {
-      document.body.style.overflow = prevOverflow;
-      document.removeEventListener("keydown", onKey);
-      menuBtnRef.current?.focus();
+      isMounted = false;
     };
-  }, [menuOpen]);
+  }, [loadBlock]);
 
-  /* ── derived data ───────────────────────────────────────── */
+  /* ── load the next 30 ── */
+  const loadNextApiPage = useCallback(async () => {
+    if (loadingRef.current || !hasMore || pagesLoaded >= PAGES_PER_BLOCK) return;
 
-  // FIX 1: Flash deals — ONLY real discounts, no fallback
-  const flashDeals = marketProducts.filter(
-    (p) => p.oldPrice > 0 && p.price < p.oldPrice
-  );
-  const hasFlash = flashDeals.length > 0;
+    loadingRef.current = true;
+    setLoadingMore(true);
 
-  // FIX 2: "Featured" not "Trending" (no real popularity data yet)
-  const featured = marketProducts
-    .filter((p) => p.is_promoted)
-    .slice(0, 8);
-  const featuredDisplay =
-    featured.length > 0 ? featured : marketProducts.slice(0, 8);
+    const pageToFetch = nextPageRef.current;
 
-  const activeCampaign =
-    campaigns.find((c) => c.is_active || c.active) ??
-    campaigns[0] ??
-    null;
-
-  // FIX 1: Only products actually attached to the campaign
-  const campaignProducts = activeCampaign
-    ? extractProducts(activeCampaign)
-        .map(normalizeProduct)
-        .filter(Boolean)
-    : [];
-
-  /* ── navigation handlers ────────────────────────────────── */
-
-  // FIX 6: Separate routes for Market vs Local
-  const handleMarketProductClick = useCallback(
-    (product) => {
-      const path =
-        getProductPath?.(product) ||
-        `${ROUTES.product}/${product.slug || product.id}`;
-      navigate(path);
-    },
-    [navigate]
-  );
-
-  const handleLocalProductClick = useCallback(
-    (product) => {
-      const path = `${ROUTES.localListing}/${product.slug || product.id}`;
-      navigate(path);
-    },
-    [navigate]
-  );
-
-  const handleSearch = (e) => {
-    e.preventDefault();
-    if (searchQuery.trim()) {
-      navigate(
-        `${ROUTES.search}?q=${encodeURIComponent(searchQuery.trim())}`
+    try {
+      const result = await fetchProductsPage(
+        pageToFetch,
+        PAGE_LIMIT,
+        SORT_MODE,
+        seedRef.current
       );
+      const incoming = Array.isArray(result?.products) ? result.products : [];
+
+      if (incoming.length === 0) {
+        setHasMore(false);
+      } else {
+        const merged = mergeUnique(productsRef.current, incoming);
+
+        if (merged.length === productsRef.current.length) {
+          setHasMore(false);
+        } else {
+          productsRef.current = merged;
+          setProducts(merged);
+          absorbCategories(incoming);
+          nextPageRef.current = pageToFetch + 1;
+          setPagesLoaded((n) => n + 1);
+          setHasMore(result.hasMore);
+        }
+      }
+
+      if (result?.total != null) setTotalProducts(result.total);
+    } catch (err) {
+      console.error('Failed to load more products:', err);
+      setHasMore(false);
+    } finally {
+      setLoadingMore(false);
+      loadingRef.current = false;
     }
-  };
+  }, [hasMore, pagesLoaded, absorbCategories]);
 
-  const closeMenu = () => setMenuOpen(false);
+  /* ── infinite scroll sentinel (30 → 60 → 90) ── */
+  useEffect(() => {
+    const sentinel = sentinelRef.current;
+    if (!sentinel) return;
 
-  const navTo = (path) => () => {
-    navigate(path);
-    closeMenu();
-  };
-
-  /* ── focus trap for drawer ──────────────────────────────── */
-  const handleDrawerKeyDown = (e) => {
-    if (e.key !== "Tab") return;
-    const drawer = e.currentTarget;
-    const focusable = drawer.querySelectorAll(
-      'button, a, [tabindex]:not([tabindex="-1"])'
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries[0].isIntersecting && canAutoLoad && !loadingRef.current && !loadingMore) {
+          loadNextApiPage();
+        }
+      },
+      { rootMargin: '350px', threshold: 0 }
     );
-    if (!focusable.length) return;
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
-    }
+
+    observer.observe(sentinel);
+    return () => observer.disconnect();
+  }, [loadNextApiPage, canAutoLoad, loadingMore]);
+
+  /* ── handlers ── */
+  const scrollToTop = () => window.scrollTo({ top: 0, behavior: 'smooth' });
+
+  const goNextPage = () => {
+    if (loadingRef.current || loadingMore || !hasMore) return;
+    loadBlock(blockIndex + 1);
   };
 
-  /* ================================================================
-     RENDER
-     ================================================================ */
+  const goPrevPage = () => {
+    if (loadingRef.current || loadingMore || blockIndex === 0) return;
+    loadBlock(blockIndex - 1);
+  };
+
+  const handleProductClick = useCallback(
+    (item) => {
+      let variants = item?.variants || [];
+      if (typeof variants === 'string') {
+        try {
+          variants = JSON.parse(variants);
+        } catch {
+          variants = [];
+        }
+      }
+
+      if (Array.isArray(variants) && variants.length > 1) {
+        setVariantProduct(item);
+        setIsVariantSheetOpen(true);
+      } else {
+        navigate(getProductPath(item));
+      }
+    },
+    [navigate]
+  );
+
+  const handleCartNavigate = useCallback(() => navigate(CART_ROUTE), [navigate]);
+
+  const handleSearchNavigate = useCallback(
+    (query = '') => {
+      navigate(query ? `${SEARCH_ROUTE}?q=${encodeURIComponent(query)}` : SEARCH_ROUTE);
+    },
+    [navigate]
+  );
+
+  const goSearchFilter = (filter) => () => navigate(`${SEARCH_ROUTE}?filter=${filter}`);
+
+  const openMarketMenu = useCallback(() => setIsMarketMenuOpen(true), []);
+  const closeMarketMenu = useCallback(() => setIsMarketMenuOpen(false), []);
+
+  /* ── derived data ── */
+  const sections = useMemo(() => partitionAdminProductSections(products), [products]);
+
+  const catalogPool = sections?.all?.length ? sections.all : products;
+
+  const displayedCatalog = useMemo(
+    () =>
+      activeCategory === 'All'
+        ? catalogPool
+        : catalogPool.filter((p) => (p.category || p.category_name) === activeCategory),
+    [catalogPool, activeCategory]
+  );
+
+  const showPager = !loading && !loadingMore && products.length > 0 && blockEnded;
+  const showEmptyPager = !loading && !loadingMore && products.length === 0 && blockIndex > 0;
+
+  if (!initialLoaded) return <AuthLoader />;
 
   return (
-    <div className="lm-test">
-      {/* ──────── 1. HEADER + SEARCH ──────── */}
-      <header className="lm-header">
-        <div className="lm-container lm-header-inner">
-          <button
-            className="lm-mobile-menu-btn"
-            onClick={() => setMenuOpen(true)}
-            aria-label="Open navigation menu"
-            aria-expanded={menuOpen}
-            ref={menuBtnRef}
-          >
-            <svg
-              width="24"
-              height="24"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-            >
-              <line x1="3" y1="6" x2="21" y2="6" />
-              <line x1="3" y1="12" x2="21" y2="12" />
-              <line x1="3" y1="18" x2="21" y2="18" />
-            </svg>
-          </button>
+    <div
+      className="home-page-mobile-wrapper"
+      style={{
+        minHeight: '100vh',
+        backgroundColor: '#f5f5f7',
+        paddingTop: headerHeight,
+        paddingBottom: 80,
+        overflowX: 'clip',
+      }}
+    >
+      <MobileTopBar
+        ref={headerRef}
+        categories={categories}
+        activeCategory={activeCategory}
+        onSelectCategory={setActiveCategory}
+        cartCount={cartCount}
+        onSearchClick={() => handleSearchNavigate()}
+        onCartClick={handleCartNavigate}
+        onOpenDrawer={openMarketMenu}
+      />
 
-          <a
-            className="lm-logo"
-            href={ROUTES.home}
-            onClick={(e) => {
-              e.preventDefault();
-              navigate(ROUTES.home);
+      <MarketHamburgerMenu
+        open={isMarketMenuOpen}
+        onClose={closeMarketMenu}
+        user={user}
+      />
+
+      <MobileHeroBanner />
+
+      {(campaigns.length > 0 || sections.campaign.length > 0) && (
+        <MobileCampaignSpotlight
+          campaign={campaigns[0] || null}
+          products={sections.campaign}
+          onOpenVariantSheet={handleProductClick}
+        />
+      )}
+
+      <ProductRail
+        title={
+          <span style={{ color: '#ff6000', fontWeight: 900, fontSize: '1.05rem', letterSpacing: '-0.3px' }}>
+            ⚡ FLASH SALE
+          </span>
+        }
+        headerExtra={
+          <div
+            style={{
+              display: 'flex',
+              gap: 3,
+              background: '#111',
+              color: '#fff',
+              padding: '3px 8px',
+              borderRadius: 6,
+              fontSize: '0.72rem',
+              fontWeight: 800,
+              fontVariantNumeric: 'tabular-nums',
             }}
-            aria-label="Loemart home"
           >
-            Loe<span>mart</span>
-          </a>
-
-          <form
-            className="lm-search"
-            role="search"
-            onSubmit={handleSearch}
-          >
-            <span className="lm-search-ic" aria-hidden="true">
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-              >
-                <circle cx="11" cy="11" r="8" />
-                <line x1="21" y1="21" x2="16.65" y2="16.65" />
-              </svg>
-            </span>
-            <input
-              type="search"
-              placeholder="Search products, sellers, categories…"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              aria-label="Search Loemart"
-            />
-            <button type="submit">Search</button>
-          </form>
-
-          <div className="lm-header-actions">
-            <button
-              className="lm-hdr-btn"
-              onClick={() =>
-                navigate(isLoggedIn() ? ROUTES.account : ROUTES.login)
-              }
-              aria-label={isLoggedIn() ? "My account" : "Log in"}
-            >
-              👤 <span>{isLoggedIn() ? "Account" : "Log In"}</span>
-            </button>
-            <button
-              className="lm-hdr-btn lm-cart-btn-wrap"
-              onClick={() => navigate(ROUTES.cart)}
-              aria-label={`Cart, ${cartCount} items`}
-            >
-              🛒 <span>Cart</span>
-              {cartCount > 0 && (
-                <span className="lm-cart-count">{cartCount}</span>
-              )}
-            </button>
+            <span>{timeLeft.hours}</span>:<span>{timeLeft.minutes}</span>:<span>{timeLeft.seconds}</span>
           </div>
-        </div>
-      </header>
+        }
+        items={sections.flash}
+        limit={10}
+        seeAllLabel="See All >"
+        onSeeAll={goSearchFilter('flash')}
+        onItemClick={handleProductClick}
+      />
 
-      {/* ──────── MOBILE DRAWER ──────── */}
-      <div
-        className={`lm-mobile-overlay${menuOpen ? " open" : ""}`}
-        onClick={closeMenu}
-        aria-hidden={!menuOpen}
-      >
-        <nav
-          className="lm-mobile-drawer"
-          onClick={(e) => e.stopPropagation()}
-          onKeyDown={handleDrawerKeyDown}
-          aria-label="Main navigation"
-        >
-          <button
-            className="lm-mobile-drawer-close"
-            onClick={closeMenu}
-            aria-label="Close navigation menu"
-          >
-            <svg
-              width="22"
-              height="22"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-            >
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
-          </button>
+      <ProductRail
+        title={<span style={sectionTitleStyle}>⭐ Sponsored Deals</span>}
+        items={sections.sponsored}
+        onSeeAll={goSearchFilter('sponsored')}
+        onItemClick={handleProductClick}
+      />
 
-          <button className="lm-mobile-link" onClick={navTo(ROUTES.home)}>
-            Home
-          </button>
-          <button className="lm-mobile-link" onClick={navTo(ROUTES.local)}>
-            Loemart Local
-          </button>
-          <button className="lm-mobile-link" onClick={navTo(ROUTES.market)}>
-            Loemart Market
-          </button>
-          <button className="lm-mobile-link" onClick={navTo(ROUTES.deals)}>
-            Deals
-          </button>
-          <button className="lm-mobile-link" onClick={navTo(ROUTES.sell)}>
-            Start Selling
-          </button>
-          <button
-            className="lm-mobile-link"
-            onClick={navTo(
-              isLoggedIn() ? ROUTES.account : ROUTES.login
-            )}
-          >
-            {isLoggedIn() ? "My Account" : "Log In"}
-          </button>
-        </nav>
-      </div>
+      <ProductRail
+        title={<span style={sectionTitleStyle}>🔥 Trending Now</span>}
+        items={sections.trending}
+        onSeeAll={goSearchFilter('trending')}
+        onItemClick={handleProductClick}
+      />
 
-      {/* ──────── 2. HERO + MARKETPLACE CARDS ──────── */}
-      <section className="lm-hero">
-        <div className="lm-container">
-          <div className="lm-hero-content">
-            <span className="lm-eyebrow">
-              🏪 Two Marketplaces, One Platform
-            </span>
-            <h1>
-              Shop Local. <em>Shop Online.</em>
-            </h1>
-            <p>
-              Discover nearby listings on{" "}
-              <strong>Loemart Local</strong> or shop online with
-              checkout and Managed Delivery on{" "}
-              <strong>Loemart Market</strong>.
+      {/* ─── CATALOG ─── */}
+      <div style={{ padding: '0 12px', marginTop: 16 }}>
+        <h3 style={{ fontSize: '1rem', fontWeight: 900, margin: '0 0 12px', color: '#111' }}>
+          {activeCategory === 'All' ? 'Explore Catalog' : activeCategory}
+        </h3>
+
+        {loading ? (
+          <AuthLoader />
+        ) : displayedCatalog.length === 0 ? (
+          <div style={{ textAlign: 'center', padding: '40px 20px', background: '#fff', borderRadius: 14 }}>
+            <p style={{ fontSize: '0.9rem', color: '#666', margin: 0 }}>
+              {blockIndex > 0
+                ? "You've reached the end of our catalog 🎉"
+                : 'No items found in this section.'}
             </p>
 
-            <div className="lm-marketplaces">
-              <MarketplaceCard
-                type="local"
-                onClick={() => navigate(ROUTES.local)}
-              />
-              <MarketplaceCard
-                type="market"
-                onClick={() => navigate(ROUTES.market)}
-              />
-            </div>
-          </div>
-        </div>
-      </section>
-
-      {/* ──────── 3. CATEGORIES ──────── */}
-      <section className="lm-section">
-        <div className="lm-container">
-          <div className="lm-section-heading">
-            <div>
-              <h2>Explore Categories</h2>
-              <p>Browse by what you're looking for</p>
-            </div>
-          </div>
-
-          {loading ? (
-            <div className="lm-categories">
-              {Array.from({ length: 8 }, (_, i) => (
-                <div key={i} className="lm-shimmer" style={{ height: 80, borderRadius: 13 }} />
-              ))}
-            </div>
-          ) : (
-            <div className="lm-categories">
-              {CATEGORIES.map((cat) => (
-                <button
-                  key={cat.slug}
-                  className="lm-category"
-                  onClick={() =>
-                    navigate(
-                      `${ROUTES.category}?category=${cat.slug}`
-                    )
-                  }
-                  aria-label={`Browse ${cat.label}`}
-                >
-                  <span className="lm-category-icon">{cat.icon}</span>
-                  <span className="lm-category-name">{cat.label}</span>
-                </button>
-              ))}
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* ──────── 4. CAMPAIGN SPOTLIGHT ──────── */}
-      {activeCampaign && (
-        <section className="lm-section">
-          <div className="lm-container">
-            <div className="lm-campaign">
-              <div className="lm-campaign-banner">
-                {activeCampaign.banner_image && (
-                  <img
-                    className="lm-campaign-banner-img"
-                    src={activeCampaign.banner_image}
-                    alt=""
-                    aria-hidden="true"
-                  />
-                )}
-                <div className="lm-campaign-banner-overlay" />
-                <div className="lm-campaign-banner-content">
-                  <span className="lm-campaign-tag">
-                    🔥 Campaign
-                  </span>
-                  <h2 className="lm-campaign-title">
-                    {activeCampaign.title ??
-                      activeCampaign.name ??
-                      "Special Campaign"}
-                  </h2>
-                  {activeCampaign.description && (
-                    <p className="lm-campaign-sub">
-                      {activeCampaign.description}
-                    </p>
-                  )}
-                  <button
-                    className="lm-campaign-btn"
-                    onClick={() =>
-                      navigate(
-                        `${ROUTES.campaign}/${activeCampaign.slug ?? activeCampaign.id}`
-                      )
-                    }
-                  >
-                    View Campaign
-                  </button>
-                </div>
-              </div>
-
-              {/* FIX 1: Only products actually in this campaign */}
-              {campaignProducts.length > 0 && (
-                <div className="lm-campaign-products">
-                  {campaignProducts.slice(0, 6).map((p) => (
-                    <ProductCard
-                      key={p.id}
-                      product={p}
-                      onClick={handleMarketProductClick}
-                      source="market"
-                    />
-                  ))}
-                </div>
-              )}
-            </div>
-          </div>
-        </section>
-      )}
-
-      {/* ──────── 5. FLASH DEALS (Market) ──────── */}
-      {loading ? (
-        <section className="lm-section lm-section--alt">
-          <div className="lm-container">
-            <div className="lm-section-heading">
-              <div className="lm-flash-header">
-                <span className="lm-flash-title">⚡ Flash Deals</span>
-              </div>
-            </div>
-            <SkeletonGrid count={6} scroll />
-          </div>
-        </section>
-      ) : (
-        hasFlash && (
-          <section className="lm-section lm-section--alt">
-            <div className="lm-container">
-              <div className="lm-section-heading">
-                <div className="lm-flash-header">
-                  <span className="lm-flash-title">
-                    ⚡ Flash Deals
-                  </span>
-                  {DEALS_HAVE_MIDNIGHT_EXPIRY && (
-                    <div
-                      className="lm-flash-timer"
-                      aria-live="polite"
-                      aria-label={`Deals end in ${countdown}`}
-                    >
-                      {countdown.split(":").map((v, i) => (
-                        <span key={i}>{v}</span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                <button
-                  className="lm-see-all"
-                  onClick={() => navigate(ROUTES.deals)}
-                >
-                  See all →
-                </button>
-              </div>
-              <div className="lm-pgrid lm-pgrid--scroll">
-                {flashDeals.slice(0, 10).map((p) => (
-                  <ProductCard
-                    key={p.id}
-                    product={p}
-                    onClick={handleMarketProductClick}
-                    source="market"
-                  />
-                ))}
-              </div>
-            </div>
-          </section>
-        )
-      )}
-
-      {/* ──────── 6. FEATURED ON LOEMART MARKET ──────── */}
-      <section className="lm-section">
-        <div className="lm-container">
-          <div className="lm-section-heading">
-            <div>
-              {/* FIX 2: "Featured" — not "Trending" */}
-              <h2>Featured on Loemart Market</h2>
-              <p>Handpicked products from top sellers</p>
-            </div>
-            <button
-              className="lm-see-all"
-              onClick={() => navigate(ROUTES.market)}
-            >
-              See all →
-            </button>
-          </div>
-
-          {loading ? (
-            <SkeletonGrid count={8} />
-          ) : featuredDisplay.length > 0 ? (
-            <div className="lm-pgrid">
-              {featuredDisplay.map((p) => (
-                <ProductCard
-                  key={p.id}
-                  product={p}
-                  onClick={handleMarketProductClick}
-                  source="market"
-                />
-              ))}
-            </div>
-          ) : (
-            <div className="lm-empty">
-              No featured products available right now.
-            </div>
-          )}
-        </div>
-      </section>
-
-      {/* ──────── 7. FRESH ON LOEMART LOCAL ──────── */}
-      {!loading && localProducts.length > 0 && (
-        <section className="lm-section lm-section--alt">
-          <div className="lm-container">
-            <div className="lm-section-heading">
-              <div>
-                <h2>Fresh on Loemart Local</h2>
-                <p>New listings near you</p>
-              </div>
+            {activeCategory !== 'All' && (
               <button
-                className="lm-see-all"
-                onClick={() => navigate(ROUTES.local)}
+                type="button"
+                onClick={() => setActiveCategory('All')}
+                style={{
+                  marginTop: 12,
+                  background: '#ff6000',
+                  color: '#fff',
+                  border: 'none',
+                  borderRadius: 8,
+                  padding: '8px 16px',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
               >
-                See all →
+                Show full catalog
               </button>
-            </div>
-            <div className="lm-pgrid">
-              {localProducts.slice(0, 8).map((p) => (
-                <ProductCard
-                  key={p.id}
-                  product={p}
-                  onClick={handleLocalProductClick}
-                  source="local"
-                />
-              ))}
-            </div>
-          </div>
-        </section>
-      )}
+            )}
 
-      {/* ──────── 8. SELLER CTA ──────── */}
-      <section className="lm-section">
-        <div className="lm-container">
-          <div className="lm-local-banner">
-            <div>
-              <h2>Start Selling on Loemart</h2>
-              <p>
-                List your products for free and reach thousands of
-                buyers across both Local and Market.
-              </p>
-            </div>
-            <button
-              className="lm-banner-btn"
-              onClick={() => navigate(ROUTES.sell)}
-            >
-              Register as a Seller
-            </button>
+            {blockIndex > 0 && (
+              <button
+                type="button"
+                onClick={goPrevPage}
+                style={{
+                  marginTop: 12,
+                  marginLeft: 8,
+                  background: '#fff',
+                  color: '#ff6000',
+                  border: '2px solid #ff6000',
+                  borderRadius: 8,
+                  padding: '8px 16px',
+                  fontWeight: 800,
+                  cursor: 'pointer',
+                }}
+              >
+                ← Previous Page
+              </button>
+            )}
           </div>
-        </div>
-      </section>
-
-      {/* ──────── 9. WHY LOEMART ──────── */}
-      <section className="lm-section lm-section--alt">
-        <div className="lm-container">
-          <div className="lm-section-heading">
-            <div>
-              <h2>Why Loemart?</h2>
-              <p>Built for how Africa actually shops</p>
-            </div>
-          </div>
-          <div className="lm-benefit-grid">
-            {BENEFITS.map((b) => (
-              <div key={b.title} className="lm-benefit">
-                <span className="lm-benefit-icon">{b.icon}</span>
-                <h3>{b.title}</h3>
-                <p>{b.text}</p>
-              </div>
+        ) : (
+          <div
+            className="pr-masonry"
+            style={{ display: 'grid', gridTemplateColumns: 'repeat(2, 1fr)', gap: 10 }}
+          >
+            {displayedCatalog.map((product) => (
+              <MasonryCard
+                key={productKey(product)}
+                product={product}
+                onOpenVariantSheet={handleProductClick}
+              />
             ))}
           </div>
-        </div>
-      </section>
+        )}
 
-      {/* ──────── 10. FOOTER ──────── */}
+        {loadingMore && <InlineSpinner />}
+
+        <div
+          ref={sentinelRef}
+          style={{ height: canAutoLoad ? 20 : 0, width: '100%', pointerEvents: 'none' }}
+          aria-hidden="true"
+        />
+
+        {(showPager || showEmptyPager) && (
+          <div
+            style={{
+              display: 'flex',
+              alignItems: 'center',
+              justifyContent: 'space-between',
+              gap: 10,
+              padding: '28px 0 12px',
+            }}
+          >
+            <button
+              type="button"
+              onClick={goPrevPage}
+              disabled={blockIndex === 0}
+              style={{
+                ...pagerBtnBase,
+                flex: 1,
+                background: '#fff',
+                color: blockIndex === 0 ? '#bbb' : '#ff6000',
+                border: `2px solid ${blockIndex === 0 ? '#e5e5e5' : '#ff6000'}`,
+                cursor: blockIndex === 0 ? 'not-allowed' : 'pointer',
+              }}
+            >
+              ← Previous
+            </button>
+
+            <span
+              style={{
+                flex: '0 0 auto',
+                fontSize: '0.8rem',
+                fontWeight: 800,
+                color: '#555',
+                textAlign: 'center',
+                minWidth: 70,
+              }}
+            >
+              Page {blockIndex + 1}
+              {totalBlocks ? ` of ${totalBlocks}` : ''}
+            </span>
+
+            <button
+              type="button"
+              onClick={goNextPage}
+              disabled={!hasMore}
+              style={{
+                ...pagerBtnBase,
+                flex: 1,
+                background: hasMore ? '#ff6000' : '#ddd',
+                color: '#fff',
+                border: 'none',
+                boxShadow: hasMore ? '0 4px 16px rgba(255,96,0,0.3)' : 'none',
+                cursor: hasMore ? 'pointer' : 'not-allowed',
+              }}
+            >
+              Next Page →
+            </button>
+          </div>
+        )}
+      </div>
+
       <Footer />
-
-      {/* ──────── PERSISTENT UI ──────── */}
       <BottomNav />
-      <FloatingCartButton count={cartCount} />
+
+      <FloatingCartButton count={cartCount} onClick={handleCartNavigate} />
 
       <button
-        className={`lm-scroll-top${showScrollTop ? " visible" : ""}`}
-        onClick={() =>
-          window.scrollTo({ top: 0, behavior: "smooth" })
-        }
+        type="button"
+        onClick={scrollToTop}
         aria-label="Scroll to top"
+        tabIndex={showScrollTop ? 0 : -1}
+        style={{
+          position: 'fixed',
+          bottom: 150,
+          right: 18,
+          zIndex: 900,
+          width: 46,
+          height: 46,
+          borderRadius: '50%',
+          border: 'none',
+          background: '#fff',
+          color: '#ff6000',
+          boxShadow: '0 3px 12px rgba(0,0,0,0.15)',
+          cursor: 'pointer',
+          display: 'flex',
+          alignItems: 'center',
+          justifyContent: 'center',
+          fontSize: '1.3rem',
+          fontWeight: 900,
+          opacity: showScrollTop ? 1 : 0,
+          pointerEvents: showScrollTop ? 'auto' : 'none',
+          transform: showScrollTop ? 'translateY(0)' : 'translateY(16px)',
+          transition: 'opacity 0.3s ease, transform 0.3s ease',
+        }}
       >
-        <svg
-          width="20"
-          height="20"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <polyline points="18 15 12 9 6 15" />
-        </svg>
+        ↑
       </button>
+
+      <VariantBottomSheet
+        isOpen={isVariantSheetOpen}
+        onClose={() => {
+          setIsVariantSheetOpen(false);
+          refreshCart();
+        }}
+        product={variantProduct}
+      />
+
+      <style>{`
+        @keyframes lm-auth-spin {
+          to { transform: rotate(360deg); }
+        }
+      `}</style>
     </div>
   );
 }
