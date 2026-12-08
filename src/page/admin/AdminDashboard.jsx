@@ -29,7 +29,7 @@ import CouponRedemption      from "./SuperAdmin/CouponRedemption";
 import AdminSubscriptions    from "./SuperAdmin/AdminSubscriptions";
 import SupportAdmin          from "./Support";
 import SourceAnalytics       from "./tabs/SourceAnalytics";
-import MarketNewsletterAdmin from "./SuperAdmin/MarketNewsletterAdmin"; // ← Market Deal Newsletter
+import MarketNewsletterAdmin from "./SuperAdmin/MarketNewsletterAdmin"; // Market Newsletter
 import SpinWheelAdmin        from "./SuperAdmin/SpinWheelAdmin";        // ← Spin & Win
 
 // ── Helpers ───────────────────────────────────────────────────
