@@ -1,359 +1,485 @@
-/**
- * routes/market/getproducts.js
- *
- * GET /api/products             → Public product listing (30 per batch)
- * GET /api/products/categories  → Distinct categories
- * GET /api/products/:idOrSlug   → Single product detail
- */
+// ════════════════════════════════════════════════════════════
+// FILE: services/pinterestNewsletter.js
+// ════════════════════════════════════════════════════════════
+//
+// Pinterest-style newsletter, powered by Resend.
+// Products use FULL_PRODUCT_SELECT and PUBLIC_CONDITIONS
+// synced with routes/market/getproducts.js.
+//
+// Exports:
+//   sendPinterestNewsletter({ weekly })   main dispatch
+//   sendWeeklyNewsletter()                cron alias
+//   send4DayDealNewsletter()              cron alias
+//   sendTestPinterestNewsletter(email)    test to one inbox
+//   buildPinterestEmailHtml()             template only (preview)
+// ════════════════════════════════════════════════════════════
 
-import express from "express";
+import { Resend } from "resend";
 import {
   pool,
   FULL_PRODUCT_SELECT,
-  SORT_MAP,
   PUBLIC_CONDITIONS,
-  paginationMeta,
-  isPublicProduct,
-  ok,
-  fail,
-} from "./helpers.js";
+} from "../routes/market/helpers.js";
 
-const router = express.Router();
+/* ─── Config ─────────────────────────────────────────────── */
+const toInt = (value, fallback) => {
+  const n = Number.parseInt(value, 10);
+  return Number.isFinite(n) && n >= 0 ? n : fallback;
+};
 
-const SEARCH_PAGE_SIZE = 60;
-const SEARCH_MAX_LIMIT = 200;
-const BROWSE_PAGE_SIZE = 30;
+const FROM_ADDRESS = process.env.EMAIL_FROM || "Loemart <no-reply@loemart.com>";
+const BRAND = process.env.EMAIL_BRAND || "Loemart";
+const SUPPORT = process.env.EMAIL_SUPPORT || "support@loemart.com";
+const FRONTEND_URL = (process.env.FRONTEND_URL || "https://loemart.com").replace(/\/$/, "");
+const PLACEHOLDER = `${FRONTEND_URL}/placeholder.png`;
 
-/* ══════════════════════════════════════════════════════════════
-   GET /categories
-══════════════════════════════════════════════════════════════ */
-router.get("/categories", async (req, res) => {
-  try {
-    const { rows } = await pool.query(
-      `SELECT DISTINCT p.category
-       FROM market.products p
-       WHERE p.deleted_at IS NULL
-         AND p.status != 'deleted'
-         AND p.category IS NOT NULL
-         AND TRIM(p.category) != ''
-         ${PUBLIC_CONDITIONS.length ? `AND ${PUBLIC_CONDITIONS.join(" AND ")}` : ""}
-       ORDER BY p.category ASC`
-    );
-
-    const categories = rows
-      .map((r) => (r.category || "").trim())
-      .filter(Boolean);
-
-    ok(res, { data: categories });
-  } catch (err) {
-    console.error("GET /api/products/categories error:", err.message);
-    fail(res, 500, "Failed to fetch categories");
-  }
+const CFG = Object.freeze({
+  BATCH_SIZE: toInt(process.env.NL_BATCH_SIZE, 50) || 50,
+  BATCH_DELAY_MS: toInt(process.env.NL_BATCH_DELAY_MS, 1200),
+  SEND_GAP_MS: toInt(process.env.NL_SEND_GAP_MS, 600),
+  MAX_RETRIES: 2,
+  RETRY_DELAY_MS: 800,
+  DRY_RUN: process.env.NL_DRY_RUN === "true" || process.env.NODE_ENV !== "production",
+  UNSUBSCRIBE_URL: `${FRONTEND_URL}/settings/notifications`,
+  USERS_TABLE: "public.users",
+  LOGS_TABLE: "public.newsletter_logs",
 });
 
-/* ══════════════════════════════════════════════════════════════
-   GET /
-   Public product listing
-══════════════════════════════════════════════════════════════ */
-router.get("/", async (req, res) => {
-  try {
-    res.set("Cache-Control", "no-store");
+/* ─── Resend client (lazy singleton) ─────────────────────── */
+let resendClient = null;
 
-    const {
-      category,
-      search,
-      brand,
-      tags,
-      featured,
-      trending,
-      sponsored,
-      hasDelivery,
-      inStock,
-      minPrice,
-      maxPrice,
-      sort = "newest",
-    } = req.query;
-
-    const isSearch = Boolean(search && search.trim());
-
-    /* ── DIRECT & SAFE PAGINATION PARSING ────────────────── */
-    const page = Math.max(1, parseInt(req.query.page, 10) || 1);
-    let limit, offset;
-
-    if (isSearch) {
-      const requested = parseInt(req.query.limit, 10);
-      limit = Number.isFinite(requested) && requested > 0
-        ? Math.min(requested, SEARCH_MAX_LIMIT)
-        : SEARCH_PAGE_SIZE;
-      offset = req.query.offset !== undefined
-        ? Math.max(0, parseInt(req.query.offset, 10) || 0)
-        : (page - 1) * limit;
-    } else {
-      const requested = parseInt(req.query.limit || req.query.per_page, 10);
-      limit = Number.isFinite(requested) && requested > 0
-        ? Math.min(requested, 100)
-        : BROWSE_PAGE_SIZE; // Default 30
-      offset = req.query.offset !== undefined
-        ? Math.max(0, parseInt(req.query.offset, 10) || 0)
-        : (page - 1) * limit;
-    }
-
-    // Random-order seed
-    const rawSeed = String(req.query.seed || "")
-      .replace(/[^a-zA-Z0-9]/g, "")
-      .slice(0, 32);
-
-    /* ── CONDITIONS ────────────────────────────────────────── */
-    const conditions = [
-      "p.deleted_at IS NULL",
-      "p.status != 'deleted'",
-      ...PUBLIC_CONDITIONS,
-    ];
-
-    const params = [];
-    let p = 1;
-
-    if (isSearch) {
-      const cleaned = search.trim();
-      conditions.push(
-        `(p.search_vector @@ plainto_tsquery('english', $${p})
-          OR p.name ILIKE $${p + 1}
-          OR p.brand ILIKE $${p + 1}
-          OR p.description ILIKE $${p + 1})`
-      );
-      params.push(cleaned, `%${cleaned}%`);
-      p += 2;
-    }
-
-    if (category && category !== "All") {
-      conditions.push(
-        `(p.category ILIKE $${p} OR p.category_id::text = $${p})`
-      );
-      params.push(category.trim());
-      p++;
-    }
-
-    if (brand) {
-      conditions.push(`p.brand ILIKE $${p++}`);
-      params.push(`%${brand.trim()}%`);
-    }
-
-    if (tags) {
-      conditions.push(`p.tags && $${p++}::text[]`);
-      params.push(tags.split(","));
-    }
-
-    if (minPrice) {
-      conditions.push(`p.price >= $${p++}`);
-      params.push(parseInt(minPrice, 10));
-    }
-    if (maxPrice) {
-      conditions.push(`p.price <= $${p++}`);
-      params.push(parseInt(maxPrice, 10));
-    }
-
-    if (featured === "true")    conditions.push("p.is_featured  = true");
-    if (trending === "true")    conditions.push("p.is_trending  = true");
-    if (sponsored === "true")   conditions.push("p.is_sponsored = true");
-    if (hasDelivery === "true") conditions.push("p.has_delivery = true");
-
-    if (inStock === "true") {
-      conditions.push(
-        `(
-          COALESCE(p.stock, 0) > 0
-          OR (
-            p.variants IS NOT NULL
-            AND jsonb_typeof(p.variants) = 'array'
-            AND EXISTS (
-              SELECT 1
-              FROM jsonb_array_elements(p.variants) AS v
-              WHERE COALESCE(
-                (v->>'stock')::numeric,
-                (v->>'quantity')::numeric,
-                0
-              ) > 0
-            )
-          )
-        )`
-      );
-    }
-
-    const where = `WHERE ${conditions.join(" AND ")}`;
-
-    /* ── ORDER BY ──────────────────────────────────────────── */
-    let order;
-    let seedParam = null;
-
-    if (sort === "random" && rawSeed) {
-      seedParam = rawSeed;
-      const seedIdx = p++;
-      order = `ROW_NUMBER() OVER (
-                 PARTITION BY p.category
-                 ORDER BY md5(p.id::text || $${seedIdx}::text), p.id
-               ),
-               md5(p.id::text || $${seedIdx}::text) ASC,
-               p.id ASC`;
-    } else if (sort === "diverse" || sort === "random") {
-      order = `ROW_NUMBER() OVER (
-                 PARTITION BY p.category
-                 ORDER BY p.created_at DESC, p.id
-               ),
-               p.category ASC,
-               p.id ASC`;
-    } else if (sort === "relevance" && isSearch) {
-      order = `ts_rank(p.search_vector, plainto_tsquery('english', $1)) DESC,
-               p.sold_count DESC,
-               p.created_at DESC,
-               p.id ASC`;
-    } else if (sort === "bestselling") {
-      order = `p.sold_count DESC, p.created_at DESC, p.id ASC`;
-    } else if (sort === "trending") {
-      order = `(p.sold_count::float / GREATEST(EXTRACT(EPOCH FROM (now() - p.created_at)) / 86400, 1)) DESC,
-               p.created_at DESC,
-               p.id ASC`;
-    } else if (isSearch && sort === "newest") {
-      order = `ts_rank(p.search_vector, plainto_tsquery('english', $1)) DESC,
-               p.created_at DESC,
-               p.id ASC`;
-    } else {
-      order = `${SORT_MAP[sort] || SORT_MAP.newest || "p.created_at DESC"}, p.id ASC`;
-    }
-
-    /* ── EXECUTE ───────────────────────────────────────────── */
-    const queryParams = [...params, ...(seedParam ? [seedParam] : [])];
-    const limitIdx = p++;
-    const offsetIdx = p++;
-
-    if (isSearch) {
-      const { rows } = await pool.query(
-        `${FULL_PRODUCT_SELECT} ${where} ORDER BY ${order}
-         LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
-        [...queryParams, limit + 1, offset]
-      );
-
-      const hasMore = rows.length > limit;
-      const products = hasMore ? rows.slice(0, limit) : rows;
-
-      ok(res, {
-        data: {
-          products,
-          sort: seedParam ? "random" : sort,
-          seed: seedParam ? rawSeed : null,
-          pagination: {
-            total: null,
-            page,
-            limit,
-            totalPages: null,
-            hasMore,
-          },
-        },
-      });
-    } else {
-      const [{ rows }, countRes] = await Promise.all([
-        pool.query(
-          `${FULL_PRODUCT_SELECT} ${where} ORDER BY ${order}
-           LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
-          [...queryParams, limit, offset]
-        ),
-        pool.query(
-          `SELECT COUNT(*) FROM market.products p ${where}`,
-          params
-        ),
-      ]);
-
-      const total = parseInt(countRes.rows[0]?.count || 0, 10);
-      const hasMore = offset + rows.length < total;
-
-      ok(res, {
-        data: {
-          products: rows,
-          sort: seedParam ? "random" : sort,
-          seed: seedParam ? rawSeed : null,
-          pagination: {
-            total,
-            page,
-            limit,
-            totalPages: Math.max(1, Math.ceil(total / limit)),
-            hasMore,
-          },
-        },
-      });
-    }
-  } catch (err) {
-    console.error("GET /api/products error:", err.message);
-    fail(res, 500, "Failed to fetch products");
+function getClient() {
+  if (resendClient) return resendClient;
+  if (!process.env.RESEND_API_KEY) {
+    console.warn("[pinterest-newsletter] RESEND_API_KEY not set");
+    return null;
   }
+  resendClient = new Resend(process.env.RESEND_API_KEY);
+  return resendClient;
+}
+
+/* ─── Helpers ────────────────────────────────────────────── */
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
+
+const priceFormatter = new Intl.NumberFormat("en-NG", {
+  style: "currency",
+  currency: "NGN",
+  maximumFractionDigits: 0,
 });
+const formatPrice = (n) => priceFormatter.format(Number(n ?? 0));
 
-/* ══════════════════════════════════════════════════════════════
-   GET /:idOrSlug
-══════════════════════════════════════════════════════════════ */
-router.get("/:idOrSlug", async (req, res) => {
-  try {
-    const { idOrSlug } = req.params;
+const escHtml = (str) =>
+  String(str ?? "")
+    .replace(/&/g, "&amp;")
+    .replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;")
+    .replace(/"/g, "&quot;")
+    .replace(/'/g, "&#39;");
 
-    const isUUID =
-      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(
-        idOrSlug
-      );
+const getFirstName = (name) => String(name ?? "").trim().split(/\s+/)[0];
 
-    const whereClause = isUUID ? "p.id = $1" : "p.slug = $1";
+const productUrl = (p) =>
+  `${FRONTEND_URL}/products/${encodeURIComponent(p.slug || p.id)}`;
 
-    const { rows } = await pool.query(
-      `${FULL_PRODUCT_SELECT}
-       WHERE ${whereClause}
-         AND p.deleted_at IS NULL
-         AND p.status != 'deleted'`,
-      [idOrSlug]
-    );
+function getWeekKey(now = new Date()) {
+  const jan1 = new Date(now.getFullYear(), 0, 1);
+  const week = Math.ceil(((now - jan1) / 86_400_000 + jan1.getDay() + 1) / 7);
+  return `${now.getFullYear()}-W${String(week).padStart(2, "0")}`;
+}
 
-    if (!rows.length) return fail(res, 404, "Product not found");
-
-    const product = rows[0];
-    const isAdmin = req.user?.role === "admin";
-    const isOwner = req.user?.id === product.user_id;
-    const canSee = isAdmin || isOwner || isPublicProduct(product);
-
-    if (!canSee) return fail(res, 404, "Product not found");
-    if (isPublicProduct(product)) trackView(product.id, req).catch(() => {});
-
-    ok(res, { data: product });
-  } catch (err) {
-    console.error("GET /api/products/:idOrSlug error:", err.message);
-    fail(res, 500, "Failed to fetch product");
+function shuffle(items) {
+  const copy = [...items];
+  for (let i = copy.length - 1; i > 0; i--) {
+    const j = Math.floor(Math.random() * (i + 1));
+    [copy[i], copy[j]] = [copy[j], copy[i]];
   }
-});
+  return copy;
+}
 
-async function trackView(productId, req) {
-  const ipRaw =
-    req.headers["x-forwarded-for"]?.split(",")[0]?.trim() ||
-    req.socket?.remoteAddress ||
-    "unknown";
+/** Accepts arrays, JSON-encoded arrays, or PostgreSQL text arrays. */
+function toArray(value) {
+  if (Array.isArray(value)) return value;
+  if (!value) return [];
+  if (typeof value === "object") return [value];
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+      return Array.isArray(parsed) ? parsed : [parsed];
+    } catch {
+      if (value.startsWith("{") && value.endsWith("}")) {
+        return value
+          .slice(1, -1)
+          .split(",")
+          .map((s) => s.replace(/^"|"$/g, "").trim())
+          .filter(Boolean);
+      }
+      return [value];
+    }
+  }
+  return [];
+}
 
-  const { createHash } = await import("node:crypto");
-  const ipHash = createHash("sha256")
-    .update(ipRaw + productId)
-    .digest("hex")
-    .slice(0, 16);
+function extractImage(p) {
+  const imagesArr = toArray(p.images);
+  const first = imagesArr[0];
+  const variant = toArray(p.variants)[0];
 
-  const result = await pool.query(
-    `INSERT INTO market.product_views
-       (product_id, viewer_id, ip_hash, source)
-     SELECT $1, $2, $3, $4
-     WHERE NOT EXISTS (
-       SELECT 1 FROM market.product_views
-       WHERE product_id = $1 AND ip_hash = $3
-         AND created_at > now() - interval '24 hours'
-     )`,
-    [productId, req.user?.id ?? null, ipHash, req.query.source || "direct"]
+  const src =
+    p.image_url ||
+    p.main_image ||
+    p.thumbnail_url ||
+    (typeof first === "string" ? first : first?.url || first?.src || first?.image_url) ||
+    variant?.image_url ||
+    variant?.image ||
+    variant?.url;
+
+  if (!src) return PLACEHOLDER;
+  if (/^https?:\/\//i.test(src)) return src;
+  return `${FRONTEND_URL}/${String(src).replace(/^\/+/, "")}`;
+}
+
+function normalizeProduct(p) {
+  return {
+    id: p.id,
+    title: p.name || p.title || "Untitled product",
+    price: Number(p.price || 0),
+    slug: p.slug || String(p.id),
+    category: (p.category || "Featured").trim(),
+    image: extractImage(p),
+    isPriority: Boolean(p.is_sponsored || p.is_featured),
+  };
+}
+
+/* ─── Database: Product Queries (Synced with getproducts.js) ─ */
+const BASE_CONDITIONS = [
+  "p.deleted_at IS NULL",
+  "p.status != 'deleted'",
+  ...(Array.isArray(PUBLIC_CONDITIONS) ? PUBLIC_CONDITIONS : []),
+];
+const BASE_WHERE = BASE_CONDITIONS.join(" AND ");
+
+// Fallback in case FULL_PRODUCT_SELECT is overridden or undefined
+const PRODUCT_QUERY_BASE =
+  FULL_PRODUCT_SELECT ||
+  `SELECT p.id, p.name, p.price, p.slug, p.category,
+          p.image_url, p.main_image, p.thumbnail_url, p.images, p.variants,
+          p.is_featured, p.is_sponsored, p.is_trending, p.sold_count, p.view_count,
+          p.created_at
+   FROM market.products p`;
+
+/** Fetch sponsored, featured, trending, and top-selling products */
+async function fetchTopProducts(limit = 7) {
+  const { rows } = await pool.query(
+    `${PRODUCT_QUERY_BASE}
+     WHERE ${BASE_WHERE}
+     ORDER BY p.is_sponsored DESC NULLS LAST,
+              p.is_featured  DESC NULLS LAST,
+              p.is_trending  DESC NULLS LAST,
+              p.sold_count   DESC NULLS LAST,
+              p.view_count   DESC NULLS LAST,
+              p.created_at   DESC
+     LIMIT $1`,
+    [Math.max(limit * 3, 30)]
   );
 
-  if (result.rowCount > 0) {
+  const products = rows.map(normalizeProduct);
+  const priority = products.filter((p) => p.isPriority);
+  const others = products.filter((p) => !p.isPriority);
+  return [...priority, ...shuffle(others)].slice(0, limit);
+}
+
+/** Fetch top-selling categories and their leading products */
+async function fetchCategorySections(perCategory = 4, maxCategories = 2) {
+  const { rows } = await pool.query(
+    `SELECT TRIM(p.category) AS category
+     FROM market.products p
+     WHERE ${BASE_WHERE}
+       AND p.category IS NOT NULL
+       AND TRIM(p.category) != ''
+     GROUP BY TRIM(p.category)
+     ORDER BY SUM(COALESCE(p.sold_count, 0)) DESC, COUNT(*) DESC
+     LIMIT $1`,
+    [maxCategories]
+  );
+
+  const sections = await Promise.all(
+    rows.map(async ({ category }) => {
+      const result = await pool.query(
+        `${PRODUCT_QUERY_BASE}
+         WHERE ${BASE_WHERE}
+           AND LOWER(TRIM(p.category)) = LOWER($1)
+         ORDER BY p.is_featured DESC NULLS LAST,
+                  p.sold_count  DESC NULLS LAST,
+                  p.created_at  DESC
+         LIMIT $2`,
+        [category, perCategory]
+      );
+      return { category, products: result.rows.map(normalizeProduct) };
+    })
+  );
+
+  return sections.filter((s) => s.products.length);
+}
+
+/* ─── Database: subscribers and logs ─────────────────────── */
+const ELIGIBLE_USER = `
+  u.newsletter_opted_in = TRUE
+  AND u.email_verified = TRUE
+  AND u.status NOT IN ('banned', 'deleted', 'flagged')`;
+
+/** Opted-in users with no send in the last 4 days */
+async function fetchSubscribers(limit) {
+  const { rows } = await pool.query(
+    `SELECT u.id, u.email, u.name
+     FROM ${CFG.USERS_TABLE} u
+     WHERE ${ELIGIBLE_USER}
+       AND NOT EXISTS (
+         SELECT 1 FROM ${CFG.LOGS_TABLE} nl
+         WHERE nl.user_id = u.id
+           AND nl.status = 'sent'
+           AND nl.sent_at >= NOW() - INTERVAL '4 days'
+       )
+     ORDER BY RANDOM()
+     LIMIT $1`,
+    [limit]
+  );
+  return rows;
+}
+
+/** Opted-in users not yet sent this week's digest */
+async function fetchWeeklySubscribers(weekKey) {
+  const { rows } = await pool.query(
+    `SELECT u.id, u.email, u.name
+     FROM ${CFG.USERS_TABLE} u
+     WHERE ${ELIGIBLE_USER}
+       AND NOT EXISTS (
+         SELECT 1 FROM ${CFG.LOGS_TABLE} nl
+         WHERE nl.user_id = u.id AND nl.week_key = $1 AND nl.status = 'sent'
+       )
+     ORDER BY u.created_at DESC`,
+    [weekKey]
+  );
+  return rows;
+}
+
+async function logSend(userId, weekKey, status, errorMsg = null) {
+  try {
     await pool.query(
-      `UPDATE market.products SET view_count = view_count + 1 WHERE id = $1`,
-      [productId]
+      `INSERT INTO ${CFG.LOGS_TABLE}
+         (user_id, week_key, status, error_message, sent_at)
+       VALUES ($1, $2, $3, $4, NOW())
+       ON CONFLICT (user_id, week_key)
+       DO UPDATE SET status = EXCLUDED.status,
+                     error_message = EXCLUDED.error_message,
+                     sent_at = NOW()`,
+      [userId, weekKey, status, errorMsg]
     );
+  } catch (err) {
+    console.warn(`[pinterest-newsletter] log write failed user=${userId}:`, err.message);
   }
 }
 
-export default router;
+/* ─── Template (tables + inline styles only) ─────────────── */
+function pinBody(p, { height, radius, titleSize, priceSize }) {
+  return `
+    <a href="${productUrl(p)}" style="text-decoration:none;display:block;">
+      <img src="${escHtml(p.image)}" alt="${escHtml(p.title)}" width="100%" height="${height}"
+           style="display:block;width:100%;height:${height}px;object-fit:cover;border-radius:${radius}px;background:#f3f4f6;" />
+      <div style="padding:8px 4px 0;">
+        <p style="margin:0 0 4px;font-size:${titleSize}px;font-weight:700;color:#111827;line-height:1.35;">${escHtml(p.title)}</p>
+        <span style="font-size:${priceSize}px;font-weight:900;color:#111827;">${formatPrice(p.price)}</span>
+        <span style="font-size:11px;color:#6b7280;"> &nbsp;•&nbsp; ${escHtml(p.category)}</span>
+      </div>
+    </a>`;
+}
+
+const pinCard = (p) =>
+  `<td width="50%" style="padding:6px;vertical-align:top;">${
+    p ? pinBody(p, { height: 220, radius: 14, titleSize: 13, priceSize: 14 }) : ""
+  }</td>`;
+
+function pinGrid(products) {
+  let rows = "";
+  for (let i = 0; i < products.length; i += 2) {
+    rows += `<tr>${pinCard(products[i])}${pinCard(products[i + 1])}</tr>`;
+  }
+  return `<table width="100%" cellpadding="0" cellspacing="0" border="0" style="table-layout:fixed;">${rows}</table>`;
+}
+
+function categoryBlock({ category, products }) {
+  const url = `${FRONTEND_URL}/browse?category=${encodeURIComponent(category)}`;
+  return `
+  <tr><td style="padding:22px 20px 4px;">
+    <table width="100%"><tr>
+      <td style="font-size:17px;font-weight:900;color:#111827;">Trending in ${escHtml(category)}</td>
+      <td align="right"><a href="${url}" style="font-size:12px;font-weight:700;color:#16a34a;text-decoration:none;">See all →</a></td>
+    </tr></table>
+  </td></tr>
+  <tr><td style="padding:4px 14px 0;">${pinGrid(products)}</td></tr>`;
+}
+
+export function buildPinterestEmailHtml(subscriber, products, sections = []) {
+  const firstName = escHtml(getFirstName(subscriber.name) || "there");
+  const brand = escHtml(BRAND);
+  const [hero, ...rest] = products;
+  const browseUrl = `${FRONTEND_URL}/browse`;
+  const linkStyle = "color:#6b7280;text-decoration:underline;";
+
+  return `<!DOCTYPE html>
+<html><head>
+<meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<title>${firstName}, it's your moment on ${brand}</title>
+</head>
+<body style="margin:0;padding:0;background:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+<table width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f4f4f5;padding:20px 0;">
+<tr><td align="center">
+<table width="600" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:16px;overflow:hidden;">
+
+  <tr><td style="padding:16px 20px;border-bottom:1px solid #f0f0f0;font-size:22px;font-weight:900;color:#16a34a;">${brand}</td></tr>
+
+  <tr><td style="padding:24px 20px 6px;">
+    <h1 style="margin:0;font-size:26px;font-weight:900;color:#111827;line-height:1.2;">${firstName}, it's your moment ✨</h1>
+    <p style="margin:8px 0 0;font-size:14px;color:#6b7280;line-height:1.5;">Fresh ideas and deals from ${brand}.</p>
+  </td></tr>
+
+  ${hero ? `<tr><td style="padding:16px 20px 4px;">${pinBody(hero, { height: 320, radius: 16, titleSize: 16, priceSize: 18 })}</td></tr>` : ""}
+
+  <tr><td align="center" style="padding:18px 20px 6px;">
+    <a href="${browseUrl}" style="display:inline-block;background:#111827;color:#ffffff;font-size:14px;font-weight:800;padding:13px 36px;border-radius:999px;text-decoration:none;">Explore deals</a>
+  </td></tr>
+
+  ${rest.length ? `
+  <tr><td style="padding:10px 20px 0;font-size:17px;font-weight:900;color:#111827;">More to explore</td></tr>
+  <tr><td style="padding:4px 14px 0;">${pinGrid(rest.slice(0, 6))}</td></tr>` : ""}
+
+  ${sections.map(categoryBlock).join("")}
+
+  <tr><td style="padding:24px 20px;background:#fafafa;border-top:1px solid #f0f0f0;text-align:center;font-size:11px;color:#9ca3af;line-height:1.6;">
+    <p style="margin:0 0 8px;">You're receiving this because you subscribed to ${brand} emails.</p>
+    <p style="margin:0;">
+      <a href="${CFG.UNSUBSCRIBE_URL}" style="${linkStyle}">Unsubscribe</a> &nbsp;•&nbsp;
+      <a href="${FRONTEND_URL}/privacy" style="${linkStyle}">Privacy Policy</a> &nbsp;•&nbsp;
+      <a href="${browseUrl}" style="${linkStyle}">Browse</a>
+    </p>
+    <p style="margin:8px 0 0;">© ${new Date().getFullYear()} ${brand}. All rights reserved.</p>
+  </td></tr>
+
+</table>
+</td></tr>
+</table>
+</body></html>`;
+}
+
+/* ─── Sending ────────────────────────────────────────────── */
+const buildSubject = (name) =>
+  `${getFirstName(name) || "Hey"}, it's your moment on ${BRAND} ✨`;
+
+async function sendEmail(resend, { to, subject, html }) {
+  let lastError;
+  for (let attempt = 1; attempt <= CFG.MAX_RETRIES + 1; attempt++) {
+    try {
+      const { data, error } = await resend.emails.send({
+        from: FROM_ADDRESS,
+        to: [to],
+        replyTo: SUPPORT,
+        subject,
+        html,
+        headers: { "List-Unsubscribe": `<${CFG.UNSUBSCRIBE_URL}>` },
+      });
+      if (error) throw new Error(error.message);
+      return { ok: true, id: data?.id };
+    } catch (err) {
+      lastError = err.message;
+      if (attempt <= CFG.MAX_RETRIES) await sleep(CFG.RETRY_DELAY_MS * attempt);
+    }
+  }
+  return { ok: false, error: lastError || "Unknown error" };
+}
+
+const loadSections = () =>
+  fetchCategorySections().catch((err) => {
+    console.warn("[pinterest-newsletter] category sections skipped:", err.message);
+    return [];
+  });
+
+export async function sendPinterestNewsletter({ weekly = false } = {}) {
+  const startedAt = Date.now();
+  const weekKey = weekly ? getWeekKey() : `PIN-${startedAt}`;
+  const summary = (extra) => ({
+    total: 0,
+    sent: 0,
+    failed: 0,
+    ...extra,
+    duration_seconds: ((Date.now() - startedAt) / 1000).toFixed(1),
+  });
+
+  const resend = getClient();
+  if (!CFG.DRY_RUN && !resend) return summary({ error: "RESEND_API_KEY not set" });
+
+  const subscribers = weekly
+    ? await fetchWeeklySubscribers(weekKey)
+    : await fetchSubscribers(CFG.BATCH_SIZE);
+  if (!subscribers.length) return summary();
+
+  const total = subscribers.length;
+  const products = await fetchTopProducts(7);
+  if (products.length < 3) return summary({ total, error: "Not enough products" });
+  const sections = await loadSections();
+
+  if (CFG.DRY_RUN) {
+    console.log(`[pinterest-newsletter] Dry run: would email ${total} users`);
+    return summary({ total, dryRun: true });
+  }
+
+  let sent = 0;
+  let failed = 0;
+  for (const [index, subscriber] of subscribers.entries()) {
+    const result = await sendEmail(resend, {
+      to: subscriber.email,
+      subject: buildSubject(subscriber.name),
+      html: buildPinterestEmailHtml(subscriber, products, sections),
+    });
+
+    if (result.ok) sent++;
+    else {
+      failed++;
+      console.error(`[pinterest-newsletter] Failed user=${subscriber.id}:`, result.error);
+    }
+    await logSend(subscriber.id, weekKey, result.ok ? "sent" : "failed", result.error ?? null);
+
+    const endOfBatch = (index + 1) % CFG.BATCH_SIZE === 0;
+    await sleep(endOfBatch ? CFG.BATCH_DELAY_MS : CFG.SEND_GAP_MS);
+  }
+
+  const result = summary({ total, sent, failed });
+  console.log("[pinterest-newsletter] Finished:", result);
+  return result;
+}
+
+export const sendWeeklyNewsletter = () => sendPinterestNewsletter({ weekly: true });
+export const send4DayDealNewsletter = () => sendPinterestNewsletter();
+
+export async function sendTestPinterestNewsletter(targetEmail = "adeloyejoshua2020@gmail.com") {
+  const products = await fetchTopProducts(7);
+  if (!products.length) return { success: false, error: "No active products in DB" };
+
+  const subscriber = { name: "Adeloye", email: targetEmail };
+  const sections = await loadSections();
+  const html = buildPinterestEmailHtml(subscriber, products, sections);
+  const resend = getClient();
+
+  if (!resend) {
+    return { success: false, error: "RESEND_API_KEY not set" };
+  }
+
+  // Live test send to target inbox
+  const result = await sendEmail(resend, {
+    to: targetEmail,
+    subject: `${buildSubject(subscriber.name)} [TEST]`,
+    html,
+  });
+
+  return result.ok
+    ? { success: true, targetEmail, productsCount: products.length, resendId: result.id }
+    : { success: false, error: result.error };
+}
