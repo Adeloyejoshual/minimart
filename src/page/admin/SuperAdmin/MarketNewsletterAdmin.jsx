@@ -129,7 +129,7 @@ export default function NewsletterAdmin({ api: customApi, confirm: customConfirm
   const loadStats = useCallback(async () => {
     try {
       setLoadingStats(true);
-      const { data } = await api.get("/newsletter/stats");
+      const { data } = await api.get("/market-newsletter/stats");
       if (data?.success && data?.stats) {
         setStats(data.stats);
       }
@@ -147,7 +147,7 @@ export default function NewsletterAdmin({ api: customApi, confirm: customConfirm
       if (statusFilter) params.append("status", statusFilter);
       if (searchQuery.trim()) params.append("search", searchQuery.trim());
 
-      const { data } = await api.get(`/newsletter/logs?${params.toString()}`);
+      const { data } = await api.get(`/market-newsletter/logs?${params.toString()}`);
       if (data?.success) {
         setLogs(data.logs || []);
       }
@@ -183,7 +183,7 @@ export default function NewsletterAdmin({ api: customApi, confirm: customConfirm
 
     setSendingTest(true);
     try {
-      const { data } = await api.post("/newsletter/test", { email: testEmail.trim() });
+      const { data } = await api.post("/market-newsletter/test", { email: testEmail.trim() });
       if (data?.success) {
         setBanner({
           type: "success",
@@ -213,7 +213,7 @@ export default function NewsletterAdmin({ api: customApi, confirm: customConfirm
       action: async () => {
         setActionBusy(true);
         try {
-          const { data } = await api.post("/newsletter/trigger-4day");
+          const { data } = await api.post("/market-newsletter/trigger-4day");
           if (data?.success) {
             setBanner({ type: "success", text: data.message || "4-Day deal batch started!" });
             setTimeout(() => {
@@ -242,7 +242,7 @@ export default function NewsletterAdmin({ api: customApi, confirm: customConfirm
       action: async () => {
         setActionBusy(true);
         try {
-          const { data } = await api.post("/newsletter/trigger-weekly");
+          const { data } = await api.post("/market-newsletter/trigger-weekly");
           if (data?.success) {
             setBanner({ type: "success", text: data.message || "Weekly campaign started in background!" });
             setTimeout(() => {
@@ -266,7 +266,7 @@ export default function NewsletterAdmin({ api: customApi, confirm: customConfirm
     setShowPreview(true);
     setLoadingPreview(true);
     try {
-      const { data } = await api.get("/newsletter/preview");
+      const { data } = await api.get("/market-newsletter/preview");
       const htmlContent = typeof data === "string" ? data : data?.html || "";
       setPreviewHtml(htmlContent);
     } catch (err) {
@@ -676,7 +676,7 @@ export default function NewsletterAdmin({ api: customApi, confirm: customConfirm
               Recent Dispatch Activity
             </h3>
             <p style={{ margin: 0, fontSize: "0.75rem", color: "#6b7280", marginTop: "2px" }}>
-              Real-time delivery logs from <code>public.newsletter_logs</code>
+              Real-time delivery logs from <code>public.market_newsletter_logs</code>
             </p>
           </div>
 
