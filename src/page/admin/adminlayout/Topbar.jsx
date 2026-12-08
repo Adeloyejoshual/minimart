@@ -24,15 +24,14 @@ export default function Topbar({ page, adminName, notifCount = 0, onToggleSideba
     subscriptions       : "Seller Subscriptions",
     support             : "Support Center",
     source_analytics    : "Traffic Source Analytics",
-    market_newsletter   : "Marketplace Deal Newsletter",
-    newsletter          : "Marketplace Deal Newsletter",
+    newsletter          : "Deal Newsletter",
+    market_newsletter   : "Marketplace Deals Newsletter",
     spin_wheel          : "Spin & Win Wheel",
   };
 
   return (
     <header className="tb">
       <div className="tb-left" style={{ display: "flex", alignItems: "center", gap: 8 }}>
-        {/* Hamburger button for Mobile */}
         <button
           type="button"
           className="tb-menu-btn"
