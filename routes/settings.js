@@ -743,20 +743,31 @@ router.get(
     if (!userId) return fail(res, 401, "Not authenticated.");
 
     try {
-      const { rows } = await pool.query(
-        `SELECT push_enabled, email_enabled, sms_enabled, marketing_enabled
-         FROM notification_preferences
-         WHERE user_id = $1`,
-        [userId]
-      );
+      const [preferenceResult, marketNewsletterResult] = await Promise.all([
+        pool.query(
+          `SELECT push_enabled, email_enabled, sms_enabled, marketing_enabled
+           FROM notification_preferences
+           WHERE user_id = $1`,
+          [userId]
+        ),
+        pool.query(
+          `SELECT market_newsletter_opted_in
+           FROM public.users
+           WHERE id = $1`,
+          [userId]
+        ),
+      ]);
 
       /* Return sensible defaults when no row exists yet */
-      const prefs = rows[0] ?? {
+      const prefs = preferenceResult.rows[0] ?? {
         push_enabled      : true,
         email_enabled     : true,
         sms_enabled       : false,
         marketing_enabled : true,
       };
+
+      prefs.market_newsletter_opted_in =
+        marketNewsletterResult.rows[0]?.market_newsletter_opted_in === true;
 
       return ok(res, { notifications: prefs });
 
@@ -783,20 +794,23 @@ router.patch(
       email_enabled,
       sms_enabled,
       marketing_enabled,
+      market_newsletter_opted_in,
     } = req.body;
 
     const toBool = (v) => (v === undefined ? undefined : Boolean(v));
 
-    const push      = toBool(push_enabled);
-    const email     = toBool(email_enabled);
-    const sms       = toBool(sms_enabled);
-    const marketing = toBool(marketing_enabled);
+    const push             = toBool(push_enabled);
+    const email            = toBool(email_enabled);
+    const sms              = toBool(sms_enabled);
+    const marketing        = toBool(marketing_enabled);
+    const marketNewsletter = toBool(market_newsletter_opted_in);
 
     if (
-      push      === undefined &&
-      email     === undefined &&
-      sms       === undefined &&
-      marketing === undefined
+      push             === undefined &&
+      email            === undefined &&
+      sms              === undefined &&
+      marketing        === undefined &&
+      marketNewsletter === undefined
     ) return fail(res, 400, "No notification preferences provided.");
 
     try {
@@ -820,15 +834,35 @@ router.patch(
         [userId, push ?? null, email ?? null, sms ?? null, marketing ?? null]
       );
 
-      const { rows } = await pool.query(
-        `SELECT push_enabled, email_enabled, sms_enabled, marketing_enabled
-         FROM notification_preferences WHERE user_id = $1`,
-        [userId]
-      );
+      if (marketNewsletter !== undefined) {
+        await pool.query(
+          `UPDATE public.users
+           SET market_newsletter_opted_in = $1
+           WHERE id = $2`,
+          [marketNewsletter, userId]
+        );
+      }
+
+      const [preferenceResult, marketNewsletterResult] = await Promise.all([
+        pool.query(
+          `SELECT push_enabled, email_enabled, sms_enabled, marketing_enabled
+           FROM notification_preferences WHERE user_id = $1`,
+          [userId]
+        ),
+        pool.query(
+          `SELECT market_newsletter_opted_in
+           FROM public.users WHERE id = $1`,
+          [userId]
+        ),
+      ]);
 
       return ok(res, {
-        message       : "Notification preferences updated.",
-        notifications : rows[0],
+        message: "Notification preferences updated.",
+        notifications: {
+          ...preferenceResult.rows[0],
+          market_newsletter_opted_in:
+            marketNewsletterResult.rows[0]?.market_newsletter_opted_in === true,
+        },
       });
 
     } catch (err) {
