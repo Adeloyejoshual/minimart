@@ -28,7 +28,7 @@ import couponRedemptionRouter    from "./admin/couponRedemption.js";
 import subscriptionAdminRouter   from "./admin/subscriptionAdmin.js";
 import supportAdminRouter        from "./admin/support.js";
 import activityLogsRouter        from "./admin/activityLogs.js";
-import newsletterAdminRouter     from "./admin/newsletter.js";
+import newsletterAdminRouter     from "./admin/newsletter.js";  // ← Powered by services/marketnewsletter.js
 import spinwheelAdminRouter      from "./admin/spinwheel.js";   // ← Spin & Win
 
 const router     = express.Router();
@@ -395,8 +395,8 @@ router.get("/stats", verifyAdmin, async (req, res) => {
 // GET /api/admin/logs
 router.get("/logs", verifyAdmin, async (req, res) => {
   try {
-    const limit  = Math.min(parseInt(req.query.limit)  || 100, 500);
-    const offset = Math.max(parseInt(req.query.offset) || 0,   0);
+    const limit  = Math.min(parseInt(req.query.limit, 10) || 100, 500);
+    const offset = Math.max(parseInt(req.query.offset, 10) || 0, 0);
 
     let rows;
     try {
@@ -453,7 +453,7 @@ router.use("/coupon-redemption", verifyAdmin, couponRedemptionRouter);
 router.use("/subscriptions",     verifyAdmin, subscriptionAdminRouter);
 router.use("/support",           verifyAdmin, supportAdminRouter);
 router.use("/activity-logs",     verifyAdmin, activityLogsRouter);
-router.use("/newsletter",        verifyAdmin, newsletterAdminRouter);
-router.use("/spinwheel",         verifyAdmin, spinwheelAdminRouter);  // ← Spin & Win
+router.use("/newsletter",        verifyAdmin, newsletterAdminRouter);  // ← /api/admin/newsletter (marketnewsletter.js)
+router.use("/spinwheel",         verifyAdmin, spinwheelAdminRouter);   // ← Spin & Win
 
 export default router;
