@@ -1,9 +1,10 @@
 // ════════════════════════════════════════════════════════════
 // FILE: src/pages/admin/SuperAdmin/NewsletterAdmin.jsx
-// Connected to /api/admin/newsletter (services/marketnewsletter.js)
+// Standalone Newsletter Admin Dashboard
+// Works with or without external `api` or `confirm` props
 // ════════════════════════════════════════════════════════════
 
-import React, { useState, useEffect, useCallback, useRef } from "react";
+import React, { useState, useEffect, useCallback, useMemo } from "react";
 import {
   FiMail,
   FiSend,
@@ -20,8 +21,50 @@ import {
   FiAlertCircle,
 } from "react-icons/fi";
 
-export default function NewsletterAdmin({ api, confirm }) {
-  // ── Stats & Data States ──────────────────────────────────
+/* ── Fallback API Client (Uses standard fetch if api prop is omitted) ── */
+const createDefaultApi = () => {
+  const getHeaders = () => {
+    const token =
+      localStorage.getItem("token") ||
+      localStorage.getItem("accessToken") ||
+      localStorage.getItem("jwt");
+    return {
+      "Content-Type": "application/json",
+      ...(token ? { Authorization: `Bearer ${token}` } : {}),
+    };
+  };
+
+  return {
+    get: async (url) => {
+      const endpoint = url.startsWith("/api") ? url : `/api/admin${url.startsWith("/") ? url : `/${url}`}`;
+      const res = await fetch(endpoint, {
+        method: "GET",
+        headers: getHeaders(),
+        credentials: "include",
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.message || data?.error || `HTTP ${res.status}`);
+      return { credentials: res.ok, data };
+    },
+    post: async (url, payload = {}) => {
+      const endpoint = url.startsWith("/api") ? url : `/api/admin${url.startsWith("/") ? url : `/${url}`}`;
+      const res = await fetch(endpoint, {
+        method: "POST",
+        headers: getHeaders(),
+        credentials: "include",
+        body: JSON.stringify(payload),
+      });
+      const data = await res.json().catch(() => ({}));
+      if (!res.ok) throw new Error(data?.message || data?.error || `HTTP ${res.status}`);
+      return { credentials: res.ok, data };
+    },
+  };
+};
+
+export default function NewsletterAdmin({ api: customApi, confirm: customConfirm }) {
+  const api = useMemo(() => customApi || createDefaultApi(), [customApi]);
+
+  // ── States ─────────────────────────────────────────────────
   const [stats, setStats] = useState({
     total_sent: 0,
     sent_last_4days: 0,
@@ -33,23 +76,56 @@ export default function NewsletterAdmin({ api, confirm }) {
   const [loadingStats, setLoadingStats] = useState(true);
   const [loadingLogs, setLoadingLogs] = useState(true);
 
-  // ── Filters & Form Inputs ────────────────────────────────
+  // Filters & Inputs
   const [testEmail, setTestEmail] = useState("adeloyejoshua2020@gmail.com");
   const [statusFilter, setStatusFilter] = useState("");
   const [searchQuery, setSearchQuery] = useState("");
   const [limit, setLimit] = useState(50);
 
-  // ── Action Loading States ────────────────────────────────
+  // Loading flags
   const [sendingTest, setSendingTest] = useState(false);
   const [actionBusy, setActionBusy] = useState(false);
 
-  // ── Notification Banners & Preview Modal ─────────────────
-  const [banner, setBanner] = useState(null); // { type: 'success' | 'error', text: '' }
+  // Notification Banner
+  const [banner, setBanner] = useState(null);
+
+  // Email Template Preview
   const [showPreview, setShowPreview] = useState(false);
   const [previewHtml, setPreviewHtml] = useState("");
   const [loadingPreview, setLoadingPreview] = useState(false);
 
-  // ── Load Stats ───────────────────────────────────────────
+  // Built-in Confirmation Dialog State (when confirm prop isn't passed)
+  const [confirmModal, setConfirmModal] = useState({
+    isOpen: false,
+    title: "",
+    body: "",
+    confirmText: "Confirm",
+    isDanger: false,
+    onConfirm: () => {},
+  });
+
+  const requestConfirmation = useCallback(
+    ({ title, body, confirm, danger = false, action }) => {
+      if (typeof customConfirm === "function") {
+        customConfirm({ title, body, confirm, danger, action });
+      } else {
+        setConfirmModal({
+          isOpen: true,
+          title,
+          body,
+          confirmText: confirm || "Confirm",
+          isDanger: Boolean(danger),
+          onConfirm: () => {
+            setConfirmModal((m) => ({ ...m, isOpen: false }));
+            if (action) action();
+          },
+        });
+      }
+    },
+    [customConfirm]
+  );
+
+  // ── Data Fetching ───────────────────────────────────────────
   const loadStats = useCallback(async () => {
     try {
       setLoadingStats(true);
@@ -58,17 +134,16 @@ export default function NewsletterAdmin({ api, confirm }) {
         setStats(data.stats);
       }
     } catch (err) {
-      console.warn("[NewsletterAdmin] stats err:", err.message);
+      console.warn("[NewsletterAdmin] stats load error:", err.message);
     } finally {
       setLoadingStats(false);
     }
   }, [api]);
 
-  // ── Load Logs ────────────────────────────────────────────
   const loadLogs = useCallback(async () => {
     try {
       setLoadingLogs(true);
-      const params = new URLSearchParams({ limit });
+      const params = new URLSearchParams({ limit: String(limit) });
       if (statusFilter) params.append("status", statusFilter);
       if (searchQuery.trim()) params.append("search", searchQuery.trim());
 
@@ -77,14 +152,13 @@ export default function NewsletterAdmin({ api, confirm }) {
         setLogs(data.logs || []);
       }
     } catch (err) {
-      console.warn("[NewsletterAdmin] logs err:", err.message);
+      console.warn("[NewsletterAdmin] logs load error:", err.message);
       setLogs([]);
     } finally {
       setLoadingLogs(false);
     }
   }, [api, limit, statusFilter, searchQuery]);
 
-  // Initial fetch & search debounce
   useEffect(() => {
     loadStats();
   }, [loadStats]);
@@ -96,35 +170,29 @@ export default function NewsletterAdmin({ api, confirm }) {
     return () => clearTimeout(timer);
   }, [loadLogs]);
 
-  // Banner auto-dismiss
   useEffect(() => {
     if (!banner) return;
     const timer = setTimeout(() => setBanner(null), 6000);
     return () => clearTimeout(timer);
   }, [banner]);
 
-  // ── Action: Send Test Email ──────────────────────────────
+  // ── Handlers ────────────────────────────────────────────────
   const handleSendTest = async (e) => {
     e.preventDefault();
     if (!testEmail?.trim() || sendingTest) return;
 
     setSendingTest(true);
     try {
-      const { data } = await api.post("/newsletter/test", {
-        email: testEmail.trim(),
-      });
+      const { data } = await api.post("/newsletter/test", { email: testEmail.trim() });
       if (data?.success) {
         setBanner({
           type: "success",
-          text: `Test email successfully sent to ${data.targetEmail || testEmail}! (${data.productsCount || 0} products attached)`,
+          text: `Test email dispatched to ${data.targetEmail || testEmail}! (${data.productsCount || 0} products attached)`,
         });
         loadStats();
         loadLogs();
       } else {
-        setBanner({
-          type: "error",
-          text: data?.error || "Failed to send test email.",
-        });
+        setBanner({ type: "error", text: data?.error || "Failed to send test email." });
       }
     } catch (err) {
       setBanner({
@@ -136,11 +204,10 @@ export default function NewsletterAdmin({ api, confirm }) {
     }
   };
 
-  // ── Action: Trigger 4-Day Deal Batch (50 Random Users) ───
   const handleTrigger4Day = () => {
-    confirm({
+    requestConfirmation({
       title: "Trigger 4-Day Rotating Deals?",
-      body: "This will immediately select up to 50 random opted-in users who have NOT received an email in the last 4 days and queue a dispatch in the background.",
+      body: "This will select up to 50 random opted-in users who haven't received an email in the last 4 days and queue a dispatch in the background.",
       confirm: "Start 50-User Batch",
       danger: false,
       action: async () => {
@@ -148,10 +215,7 @@ export default function NewsletterAdmin({ api, confirm }) {
         try {
           const { data } = await api.post("/newsletter/trigger-4day");
           if (data?.success) {
-            setBanner({
-              type: "success",
-              text: data.message || "4-Day deal batch started in the background!",
-            });
+            setBanner({ type: "success", text: data.message || "4-Day deal batch started!" });
             setTimeout(() => {
               loadStats();
               loadLogs();
@@ -169,11 +233,10 @@ export default function NewsletterAdmin({ api, confirm }) {
     });
   };
 
-  // ── Action: Trigger Full Weekly Digest ───────────────────
   const handleTriggerWeekly = () => {
-    confirm({
+    requestConfirmation({
       title: "Broadcast Weekly Deal Digest?",
-      body: "This will start broadcasting this week's Pinterest-style newsletter to ALL eligible subscribers who haven't received it yet this week.",
+      body: "This will broadcast this week's Pinterest-style digest to ALL eligible subscribers who haven't received it yet this week.",
       confirm: "Broadcast Weekly Digest",
       danger: true,
       action: async () => {
@@ -181,10 +244,7 @@ export default function NewsletterAdmin({ api, confirm }) {
         try {
           const { data } = await api.post("/newsletter/trigger-weekly");
           if (data?.success) {
-            setBanner({
-              type: "success",
-              text: data.message || "Weekly newsletter campaign started in the background!",
-            });
+            setBanner({ type: "success", text: data.message || "Weekly campaign started in background!" });
             setTimeout(() => {
               loadStats();
               loadLogs();
@@ -193,7 +253,7 @@ export default function NewsletterAdmin({ api, confirm }) {
         } catch (err) {
           setBanner({
             type: "error",
-            text: err?.response?.data?.error || err.message || "Failed to trigger weekly broadcast.",
+            text: err?.response?.data?.error || err.message || "Failed to trigger broadcast.",
           });
         } finally {
           setActionBusy(false);
@@ -202,13 +262,13 @@ export default function NewsletterAdmin({ api, confirm }) {
     });
   };
 
-  // ── Action: Load Live Template Preview ───────────────────
   const handleOpenPreview = async () => {
     setShowPreview(true);
     setLoadingPreview(true);
     try {
       const { data } = await api.get("/newsletter/preview");
-      setPreviewHtml(typeof data === "string" ? data : "");
+      const htmlContent = typeof data === "string" ? data : data?.html || "";
+      setPreviewHtml(htmlContent);
     } catch (err) {
       setPreviewHtml(`<div style="padding:20px;color:red;">Failed to load preview: ${err.message}</div>`);
     } finally {
@@ -217,8 +277,31 @@ export default function NewsletterAdmin({ api, confirm }) {
   };
 
   return (
-    <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem", paddingBottom: "2rem" }}>
-      {/* ── Top Header Card ──────────────────────────────── */}
+    <div style={{ display: "flex", flexDirection: "column", gap: "1.25rem", paddingBottom: "2.5rem" }}>
+      {/* ── Keyframe Animations ── */}
+      <style>{`
+        @keyframes spinPulse {
+          0% { transform: rotate(0deg); }
+          100% { transform: rotate(360deg); }
+        }
+        .spin-icon { animation: spinPulse 1s linear infinite; }
+        .nl-btn-ghost {
+          background: transparent;
+          border: 1px solid var(--border, #e5e7eb);
+          color: var(--text, #374151);
+          border-radius: 8px;
+          cursor: pointer;
+          font-weight: 600;
+          padding: 0.5rem 0.85rem;
+          transition: all 0.15s ease;
+        }
+        .nl-btn-ghost:hover {
+          background: rgba(0, 0, 0, 0.04);
+          border-color: #d1d5db;
+        }
+      `}</style>
+
+      {/* ── Top Header ── */}
       <div
         style={{
           background: "var(--card-bg, #ffffff)",
@@ -253,21 +336,21 @@ export default function NewsletterAdmin({ api, confirm }) {
               Marketplace Deal Newsletter
             </h2>
             <p style={{ margin: 0, fontSize: "0.8rem", color: "var(--muted, #6b7280)", marginTop: "2px" }}>
-              Automated Pinterest-style email campaigns powered by Resend &amp; market.products
+              Automated Pinterest-style deal campaigns powered by Resend &amp; market.products
             </p>
           </div>
         </div>
 
         <div style={{ display: "flex", alignItems: "center", gap: "0.6rem" }}>
           <button
-            className="btn b-ghost"
+            className="nl-btn-ghost"
             onClick={handleOpenPreview}
             style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem", fontSize: "0.8rem" }}
           >
             <FiEye /> Preview Template
           </button>
           <button
-            className="btn b-ghost"
+            className="nl-btn-ghost"
             onClick={() => {
               loadStats();
               loadLogs();
@@ -275,12 +358,12 @@ export default function NewsletterAdmin({ api, confirm }) {
             title="Refresh statistics and logs"
             style={{ display: "inline-flex", alignItems: "center", gap: "0.4rem", fontSize: "0.8rem" }}
           >
-            <FiRefreshCw className={loadingStats || loadingLogs ? "spin" : ""} /> Refresh
+            <FiRefreshCw className={loadingStats || loadingLogs ? "spin-icon" : ""} /> Refresh
           </button>
         </div>
       </div>
 
-      {/* ── Alert Notification Banner ─────────────────────── */}
+      {/* ── Notification Banner ── */}
       {banner && (
         <div
           style={{
@@ -309,9 +392,8 @@ export default function NewsletterAdmin({ api, confirm }) {
         </div>
       )}
 
-      {/* ── KPI Metric Cards ──────────────────────────────── */}
+      {/* ── KPI Metric Cards ── */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(210px, 1fr))", gap: "1rem" }}>
-        {/* Total Sent */}
         <div
           style={{
             background: "var(--card-bg, #ffffff)",
@@ -320,7 +402,7 @@ export default function NewsletterAdmin({ api, confirm }) {
             padding: "1rem 1.25rem",
           }}
         >
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", color: "var(--muted, #6b7280)", fontSize: "0.75rem", fontWeight: 700, textTransform: "uppercase" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", color: "#6b7280", fontSize: "0.75rem", fontWeight: 700, textTransform: "uppercase" }}>
             <span>Total Delivered</span>
             <FiSend color="#10b981" size={16} />
           </div>
@@ -332,7 +414,6 @@ export default function NewsletterAdmin({ api, confirm }) {
           </div>
         </div>
 
-        {/* 4-Day Cooldown Count */}
         <div
           style={{
             background: "var(--card-bg, #ffffff)",
@@ -341,19 +422,18 @@ export default function NewsletterAdmin({ api, confirm }) {
             padding: "1rem 1.25rem",
           }}
         >
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", color: "var(--muted, #6b7280)", fontSize: "0.75rem", fontWeight: 700, textTransform: "uppercase" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", color: "#6b7280", fontSize: "0.75rem", fontWeight: 700, textTransform: "uppercase" }}>
             <span>Last 4 Days Sent</span>
             <FiClock color="#3b82f6" size={16} />
           </div>
           <div style={{ fontSize: "1.65rem", fontWeight: 800, marginTop: "0.4rem", color: "var(--text, #111827)" }}>
             {loadingStats ? "..." : (stats.sent_last_4days || 0).toLocaleString()}
           </div>
-          <div style={{ fontSize: "0.75rem", color: "var(--muted, #6b7280)", marginTop: "0.25rem" }}>
+          <div style={{ fontSize: "0.75rem", color: "#6b7280", marginTop: "0.25rem" }}>
             In active 4-day cooldown
           </div>
         </div>
 
-        {/* Eligible Subscribers */}
         <div
           style={{
             background: "var(--card-bg, #ffffff)",
@@ -362,7 +442,7 @@ export default function NewsletterAdmin({ api, confirm }) {
             padding: "1rem 1.25rem",
           }}
         >
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", color: "var(--muted, #6b7280)", fontSize: "0.75rem", fontWeight: 700, textTransform: "uppercase" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", color: "#6b7280", fontSize: "0.75rem", fontWeight: 700, textTransform: "uppercase" }}>
             <span>Subscribers</span>
             <FiUsers color="#8b5cf6" size={16} />
           </div>
@@ -374,7 +454,6 @@ export default function NewsletterAdmin({ api, confirm }) {
           </div>
         </div>
 
-        {/* Delivery / Success Rate */}
         <div
           style={{
             background: "var(--card-bg, #ffffff)",
@@ -383,20 +462,20 @@ export default function NewsletterAdmin({ api, confirm }) {
             padding: "1rem 1.25rem",
           }}
         >
-          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", color: "var(--muted, #6b7280)", fontSize: "0.75rem", fontWeight: 700, textTransform: "uppercase" }}>
+          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", color: "#6b7280", fontSize: "0.75rem", fontWeight: 700, textTransform: "uppercase" }}>
             <span>Success Rate</span>
             <FiZap color="#f59e0b" size={16} />
           </div>
           <div style={{ fontSize: "1.65rem", fontWeight: 800, marginTop: "0.4rem", color: "var(--text, #111827)" }}>
             {loadingStats ? "..." : stats.success_rate || "100%"}
           </div>
-          <div style={{ fontSize: "0.75rem", color: stats.total_failed > 0 ? "#ef4444" : "var(--muted, #6b7280)", marginTop: "0.25rem" }}>
+          <div style={{ fontSize: "0.75rem", color: stats.total_failed > 0 ? "#ef4444" : "#6b7280", marginTop: "0.25rem" }}>
             {stats.total_failed || 0} failed attempts
           </div>
         </div>
       </div>
 
-      {/* ── Action Trigger Panels ─────────────────────────── */}
+      {/* ── Action Trigger Panels ── */}
       <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(310px, 1fr))", gap: "1rem" }}>
         {/* Panel 1: Instant Test Email */}
         <div
@@ -414,7 +493,7 @@ export default function NewsletterAdmin({ api, confirm }) {
             <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontSize: "0.92rem", fontWeight: 700, color: "var(--text, #111827)" }}>
               <FiSend color="#10b981" /> Send Live Test Email
             </div>
-            <p style={{ fontSize: "0.78rem", color: "var(--muted, #6b7280)", margin: "0.35rem 0 1rem" }}>
+            <p style={{ fontSize: "0.78rem", color: "#6b7280", margin: "0.35rem 0 1rem" }}>
               Dispatches a live test email rendered with current top &amp; sponsored products from <code>market.products</code>.
             </p>
 
@@ -430,8 +509,8 @@ export default function NewsletterAdmin({ api, confirm }) {
                   padding: "0.65rem 0.85rem",
                   fontSize: "0.82rem",
                   borderRadius: "8px",
-                  border: "1px solid var(--border, #d1d5db)",
-                  background: "var(--input-bg, #f9fafb)",
+                  border: "1px solid #d1d5db",
+                  background: "#f9fafb",
                   outline: "none",
                   boxSizing: "border-box",
                 }}
@@ -439,10 +518,22 @@ export default function NewsletterAdmin({ api, confirm }) {
               <button
                 type="submit"
                 disabled={sendingTest}
-                className="btn b-solid"
-                style={{ display: "flex", alignItems: "center", justifyContent: "center", gap: "0.4rem", padding: "0.65rem", fontSize: "0.82rem" }}
+                style={{
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                  gap: "0.4rem",
+                  padding: "0.65rem",
+                  fontSize: "0.82rem",
+                  borderRadius: "8px",
+                  background: "#10b981",
+                  color: "#ffffff",
+                  border: "none",
+                  fontWeight: 700,
+                  cursor: sendingTest ? "not-allowed" : "pointer",
+                }}
               >
-                {sendingTest ? <FiRefreshCw className="spin" /> : <FiSend />}
+                {sendingTest ? <FiRefreshCw className="spin-icon" /> : <FiSend />}
                 {sendingTest ? "Sending Test..." : "Send Test to Inbox"}
               </button>
             </form>
@@ -465,7 +556,7 @@ export default function NewsletterAdmin({ api, confirm }) {
             <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontSize: "0.92rem", fontWeight: 700, color: "var(--text, #111827)" }}>
               <FiLayers color="#3b82f6" /> 4-Day Deal Dispatch (50 Users)
             </div>
-            <p style={{ fontSize: "0.78rem", color: "var(--muted, #6b7280)", margin: "0.35rem 0 0.8rem" }}>
+            <p style={{ fontSize: "0.78rem", color: "#6b7280", margin: "0.35rem 0 0.8rem" }}>
               Randomly picks up to 50 opted-in subscribers with no send in the last 4 days.
             </p>
             <div
@@ -478,15 +569,27 @@ export default function NewsletterAdmin({ api, confirm }) {
                 marginBottom: "1rem",
               }}
             >
-              💡 Runs automatically via cron on Tuesdays. Use this button to trigger an instant batch.
+              Runs automatically on schedule. Use this to trigger an instant batch.
             </div>
           </div>
 
           <button
             onClick={handleTrigger4Day}
             disabled={actionBusy}
-            className="btn b-solid"
-            style={{ background: "#111827", color: "#ffffff", display: "flex", alignItems: "center", justifyContent: "center", gap: "0.4rem", padding: "0.65rem", fontSize: "0.82rem" }}
+            style={{
+              background: "#111827",
+              color: "#ffffff",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: "0.4rem",
+              padding: "0.65rem",
+              fontSize: "0.82rem",
+              borderRadius: "8px",
+              border: "none",
+              fontWeight: 700,
+              cursor: actionBusy ? "not-allowed" : "pointer",
+            }}
           >
             <FiZap color="#f59e0b" /> Dispatch 50 Users Batch
           </button>
@@ -508,8 +611,8 @@ export default function NewsletterAdmin({ api, confirm }) {
             <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontSize: "0.92rem", fontWeight: 700, color: "var(--text, #111827)" }}>
               <FiMail color="#8b5cf6" /> Full Weekly Digest Broadcast
             </div>
-            <p style={{ fontSize: "0.78rem", color: "var(--muted, #6b7280)", margin: "0.35rem 0 0.8rem" }}>
-              Broadcasts this week&apos;s digest to all opted-in users (deduplicating already sent subscribers).
+            <p style={{ fontSize: "0.78rem", color: "#6b7280", margin: "0.35rem 0 0.8rem" }}>
+              Broadcasts this week&apos;s digest to all opted-in subscribers (safely deduplicated).
             </p>
             <div
               style={{
@@ -521,22 +624,34 @@ export default function NewsletterAdmin({ api, confirm }) {
                 marginBottom: "1rem",
               }}
             >
-              💡 Runs automatically every Saturday. Deduplicates by current week key.
+              Automatically keys by current week (e.g. 2025-W12) to prevent double sending.
             </div>
           </div>
 
           <button
             onClick={handleTriggerWeekly}
             disabled={actionBusy}
-            className="btn b-solid"
-            style={{ background: "#7c3aed", color: "#ffffff", display: "flex", alignItems: "center", justifyContent: "center", gap: "0.4rem", padding: "0.65rem", fontSize: "0.82rem" }}
+            style={{
+              background: "#7c3aed",
+              color: "#ffffff",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              gap: "0.4rem",
+              padding: "0.65rem",
+              fontSize: "0.82rem",
+              borderRadius: "8px",
+              border: "none",
+              fontWeight: 700,
+              cursor: actionBusy ? "not-allowed" : "pointer",
+            }}
           >
             <FiSend /> Broadcast Weekly Digest
           </button>
         </div>
       </div>
 
-      {/* ── Dispatch Logs Table ───────────────────────────── */}
+      {/* ── Dispatch Logs Table ── */}
       <div
         style={{
           background: "var(--card-bg, #ffffff)",
@@ -545,7 +660,6 @@ export default function NewsletterAdmin({ api, confirm }) {
           overflow: "hidden",
         }}
       >
-        {/* Table Controls Header */}
         <div
           style={{
             padding: "1rem 1.25rem",
@@ -561,8 +675,8 @@ export default function NewsletterAdmin({ api, confirm }) {
             <h3 style={{ margin: 0, fontSize: "0.92rem", fontWeight: 700, color: "var(--text, #111827)" }}>
               Recent Dispatch Activity
             </h3>
-            <p style={{ margin: 0, fontSize: "0.75rem", color: "var(--muted, #6b7280)", marginTop: "2px" }}>
-              Real-time delivery logs and error diagnostics
+            <p style={{ margin: 0, fontSize: "0.75rem", color: "#6b7280", marginTop: "2px" }}>
+              Real-time delivery logs from <code>public.newsletter_logs</code>
             </p>
           </div>
 
@@ -575,7 +689,7 @@ export default function NewsletterAdmin({ api, confirm }) {
                   left: "9px",
                   top: "50%",
                   transform: "translateY(-50%)",
-                  color: "var(--muted, #9ca3af)",
+                  color: "#9ca3af",
                   fontSize: "0.75rem",
                 }}
               />
@@ -588,8 +702,8 @@ export default function NewsletterAdmin({ api, confirm }) {
                   padding: "0.45rem 0.65rem 0.45rem 1.8rem",
                   fontSize: "0.78rem",
                   borderRadius: "6px",
-                  border: "1px solid var(--border, #d1d5db)",
-                  background: "var(--input-bg, #f9fafb)",
+                  border: "1px solid #d1d5db",
+                  background: "#f9fafb",
                   outline: "none",
                   width: "160px",
                 }}
@@ -604,8 +718,8 @@ export default function NewsletterAdmin({ api, confirm }) {
                 padding: "0.45rem 0.65rem",
                 fontSize: "0.78rem",
                 borderRadius: "6px",
-                border: "1px solid var(--border, #d1d5db)",
-                background: "var(--input-bg, #f9fafb)",
+                border: "1px solid #d1d5db",
+                background: "#f9fafb",
                 outline: "none",
               }}
             >
@@ -614,7 +728,7 @@ export default function NewsletterAdmin({ api, confirm }) {
               <option value="failed">Failed Only</option>
             </select>
 
-            {/* Rows Limit */}
+            {/* Limit Filter */}
             <select
               value={limit}
               onChange={(e) => setLimit(Number(e.target.value))}
@@ -622,8 +736,8 @@ export default function NewsletterAdmin({ api, confirm }) {
                 padding: "0.45rem 0.65rem",
                 fontSize: "0.78rem",
                 borderRadius: "6px",
-                border: "1px solid var(--border, #d1d5db)",
-                background: "var(--input-bg, #f9fafb)",
+                border: "1px solid #d1d5db",
+                background: "#f9fafb",
                 outline: "none",
               }}
             >
@@ -635,15 +749,14 @@ export default function NewsletterAdmin({ api, confirm }) {
           </div>
         </div>
 
-        {/* Table Element */}
         <div style={{ overflowX: "auto" }}>
           <table style={{ width: "100%", borderCollapse: "collapse", fontSize: "0.8rem", textAlign: "left" }}>
             <thead>
               <tr
                 style={{
-                  background: "var(--table-header, #f9fafb)",
-                  borderBottom: "1px solid var(--border, #e5e7eb)",
-                  color: "var(--muted, #6b7280)",
+                  background: "#f9fafb",
+                  borderBottom: "1px solid #e5e7eb",
+                  color: "#6b7280",
                   fontSize: "0.7rem",
                   textTransform: "uppercase",
                   fontWeight: 700,
@@ -652,7 +765,7 @@ export default function NewsletterAdmin({ api, confirm }) {
               >
                 <th style={{ padding: "0.75rem 1rem" }}>Status</th>
                 <th style={{ padding: "0.75rem 1rem" }}>Subscriber</th>
-                <th style={{ padding: "0.75rem 1rem" }}>Campaign / Week Key</th>
+                <th style={{ padding: "0.75rem 1rem" }}>Campaign Key</th>
                 <th style={{ padding: "0.75rem 1rem" }}>Sent At</th>
                 <th style={{ padding: "0.75rem 1rem" }}>Diagnostics</th>
               </tr>
@@ -660,27 +773,20 @@ export default function NewsletterAdmin({ api, confirm }) {
             <tbody>
               {loadingLogs ? (
                 <tr>
-                  <td colSpan="5" style={{ padding: "2.5rem 1rem", textAlign: "center", color: "var(--muted, #6b7280)" }}>
-                    <FiRefreshCw className="spin" style={{ marginBottom: "0.4rem" }} />
+                  <td colSpan="5" style={{ padding: "2.5rem 1rem", textAlign: "center", color: "#6b7280" }}>
+                    <FiRefreshCw className="spin-icon" style={{ marginBottom: "0.4rem" }} />
                     <div>Loading dispatch records...</div>
                   </td>
                 </tr>
               ) : logs.length === 0 ? (
                 <tr>
-                  <td colSpan="5" style={{ padding: "2.5rem 1rem", textAlign: "center", color: "var(--muted, #6b7280)" }}>
-                    No newsletter dispatch logs found matching your criteria.
+                  <td colSpan="5" style={{ padding: "2.5rem 1rem", textAlign: "center", color: "#6b7280" }}>
+                    No dispatch logs found matching criteria.
                   </td>
                 </tr>
               ) : (
                 logs.map((log) => (
-                  <tr
-                    key={log.id}
-                    style={{
-                      borderBottom: "1px solid var(--border, #f3f4f6)",
-                      transition: "background 0.15s ease",
-                    }}
-                  >
-                    {/* Status Badge */}
+                  <tr key={log.id} style={{ borderBottom: "1px solid #f3f4f6" }}>
                     <td style={{ padding: "0.75rem 1rem", whiteSpace: "nowrap" }}>
                       {log.status === "sent" ? (
                         <span
@@ -721,23 +827,18 @@ export default function NewsletterAdmin({ api, confirm }) {
                       )}
                     </td>
 
-                    {/* Subscriber */}
                     <td style={{ padding: "0.75rem 1rem" }}>
                       <div style={{ fontWeight: 600, color: "var(--text, #111827)" }}>
                         {log.user_email || "Unknown User"}
                       </div>
-                      {log.user_name && (
-                        <div style={{ fontSize: "0.72rem", color: "var(--muted, #6b7280)" }}>{log.user_name}</div>
-                      )}
+                      {log.user_name && <div style={{ fontSize: "0.72rem", color: "#6b7280" }}>{log.user_name}</div>}
                     </td>
 
-                    {/* Campaign Key */}
-                    <td style={{ padding: "0.75rem 1rem", fontFamily: "monospace", fontSize: "0.75rem", color: "var(--muted, #4b5563)" }}>
+                    <td style={{ padding: "0.75rem 1rem", fontFamily: "monospace", fontSize: "0.75rem", color: "#4b5563" }}>
                       {log.week_key || "—"}
                     </td>
 
-                    {/* Sent Date */}
-                    <td style={{ padding: "0.75rem 1rem", whiteSpace: "nowrap", color: "var(--muted, #6b7280)", fontSize: "0.75rem" }}>
+                    <td style={{ padding: "0.75rem 1rem", whiteSpace: "nowrap", color: "#6b7280", fontSize: "0.75rem" }}>
                       {new Date(log.sent_at).toLocaleString("en-US", {
                         month: "short",
                         day: "numeric",
@@ -748,16 +849,13 @@ export default function NewsletterAdmin({ api, confirm }) {
                       })}
                     </td>
 
-                    {/* Diagnostics */}
                     <td style={{ padding: "0.75rem 1rem", maxWidth: "240px", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
                       {log.error_message ? (
                         <span style={{ color: "#dc2626", fontFamily: "monospace", fontSize: "0.72rem" }} title={log.error_message}>
                           {log.error_message}
                         </span>
                       ) : (
-                        <span style={{ color: "var(--muted, #9ca3af)", fontSize: "0.72rem" }}>
-                          Delivered via Resend
-                        </span>
+                        <span style={{ color: "#9ca3af", fontSize: "0.72rem" }}>Delivered via Resend</span>
                       )}
                     </td>
                   </tr>
@@ -768,10 +866,69 @@ export default function NewsletterAdmin({ api, confirm }) {
         </div>
       </div>
 
-      {/* ── Live Email Preview Modal ──────────────────────── */}
+      {/* ── Built-in Confirmation Modal ── */}
+      {confirmModal.isOpen && (
+        <div
+          onClick={() => setConfirmModal((m) => ({ ...m, isOpen: false }))}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(0,0,0,0.5)",
+            zIndex: 10000,
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            padding: "1rem",
+            backdropFilter: "blur(2px)",
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: "#ffffff",
+              borderRadius: "14px",
+              maxWidth: "440px",
+              width: "100%",
+              padding: "1.5rem",
+              boxShadow: "0 20px 25px -5px rgba(0,0,0,0.2)",
+            }}
+          >
+            <h3 style={{ margin: "0 0 0.5rem", fontSize: "1.05rem", fontWeight: 700, color: "#111827" }}>
+              {confirmModal.title}
+            </h3>
+            <p style={{ margin: "0 0 1.25rem", fontSize: "0.85rem", color: "#4b5563", lineHeight: 1.5 }}>
+              {confirmModal.body}
+            </p>
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: "0.6rem" }}>
+              <button
+                className="nl-btn-ghost"
+                onClick={() => setConfirmModal((m) => ({ ...m, isOpen: false }))}
+              >
+                Cancel
+              </button>
+              <button
+                onClick={confirmModal.onConfirm}
+                style={{
+                  background: confirmModal.isDanger ? "#dc2626" : "#111827",
+                  color: "#ffffff",
+                  border: "none",
+                  borderRadius: "8px",
+                  padding: "0.5rem 1rem",
+                  fontWeight: 700,
+                  fontSize: "0.82rem",
+                  cursor: "pointer",
+                }}
+              >
+                {confirmModal.confirmText}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* ── Live Email Preview Modal ── */}
       {showPreview && (
         <div
-          className="overlay"
           onClick={() => setShowPreview(false)}
           style={{
             position: "fixed",
@@ -799,7 +956,6 @@ export default function NewsletterAdmin({ api, confirm }) {
               overflow: "hidden",
             }}
           >
-            {/* Modal Header */}
             <div
               style={{
                 padding: "0.9rem 1.25rem",
@@ -815,24 +971,16 @@ export default function NewsletterAdmin({ api, confirm }) {
               </div>
               <button
                 onClick={() => setShowPreview(false)}
-                style={{
-                  background: "none",
-                  border: "none",
-                  cursor: "pointer",
-                  color: "#6b7280",
-                  padding: "4px",
-                  borderRadius: "6px",
-                }}
+                style={{ background: "none", border: "none", cursor: "pointer", color: "#6b7280", padding: "4px" }}
               >
                 <FiX size={18} />
               </button>
             </div>
 
-            {/* Modal Body: Render HTML iframe */}
             <div style={{ flex: 1, background: "#f3f4f6", padding: "0.75rem", overflow: "hidden" }}>
               {loadingPreview ? (
                 <div style={{ height: "100%", display: "flex", alignItems: "center", justifyContent: "center", color: "#6b7280" }}>
-                  <FiRefreshCw className="spin" style={{ marginRight: "0.5rem" }} /> Loading live template...
+                  <FiRefreshCw className="spin-icon" style={{ marginRight: "0.5rem" }} /> Loading live template...
                 </div>
               ) : (
                 <iframe
