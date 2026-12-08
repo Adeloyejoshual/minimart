@@ -29,7 +29,7 @@ router.get("/stats", async (_req, res) => {
       pool.query("SELECT COUNT(*)::INT AS count FROM public.market_newsletter_logs WHERE status = 'sent'"),
       pool.query("SELECT COUNT(*)::INT AS count FROM public.market_newsletter_logs WHERE status = 'sent' AND sent_at >= NOW() - INTERVAL '4 days'"),
       pool.query(`SELECT COUNT(*)::INT AS count FROM public.users
-                  WHERE market_newsletter_opted_in = TRUE
+                  WHERE newsletter_opted_in = TRUE
                     AND email_verified = TRUE
                     AND status NOT IN ('banned', 'deleted', 'flagged')`),
       pool.query("SELECT COUNT(*)::INT AS count FROM public.market_newsletter_logs WHERE status = 'failed'"),
