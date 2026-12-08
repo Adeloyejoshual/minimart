@@ -1,3 +1,5 @@
+// src/pages/admin/adminlayout/Topbar.jsx
+
 import React from "react";
 
 export default function Topbar({ page, adminName, notifCount = 0, onToggleSidebar, onLogout }) {
@@ -23,6 +25,8 @@ export default function Topbar({ page, adminName, notifCount = 0, onToggleSideba
     support             : "Support Center",
     source_analytics    : "Traffic Source Analytics",
     newsletter          : "Deal Newsletter & Marketing",
+    market_newsletter   : "Deal Newsletter & Marketing",
+    spin_wheel          : "Spin & Win Wheel",
   };
 
   return (
@@ -54,7 +58,7 @@ export default function Topbar({ page, adminName, notifCount = 0, onToggleSideba
           <button
             type="button"
             onClick={onLogout}
-            aria-label="Sign out of moderator account"
+            aria-label="Sign out of admin account"
             title="Sign out"
             style={{
               display: "inline-flex",
