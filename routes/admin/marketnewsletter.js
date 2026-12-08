@@ -3,7 +3,8 @@
 // ════════════════════════════════════════════════════════════
 //
 // Pinterest/Marketplace style email newsletter, powered by Resend.
-// Sources products directly from `market.products`.
+// Sources products using FULL_PRODUCT_SELECT & PUBLIC_CONDITIONS
+// synced directly with routes/market/helpers.js & getproducts.js.
 //
 // Exports:
 //   sendMarketNewsletter({ weekly })     Main dispatch logic
@@ -16,7 +17,11 @@
 // ════════════════════════════════════════════════════════════
 
 import { Resend } from "resend";
-import { pool } from "../config/db.js";
+import {
+  pool,
+  FULL_PRODUCT_SELECT,
+  PUBLIC_CONDITIONS,
+} from "../routes/market/helpers.js";
 
 /* ─── Configuration ───────────────────────────────────────── */
 const toInt = (value, fallback) => {
@@ -75,7 +80,7 @@ const escHtml = (str) =>
 
 const getFirstName = (name) => String(name ?? "").trim().split(/\s+/)[0];
 
-const productUrl = (p) => `${FRONTEND_URL}/products/${encodeURIComponent(p.slug)}`;
+const productUrl = (p) => `${FRONTEND_URL}/products/${encodeURIComponent(p.slug || p.id)}`;
 
 function getWeekKey(now = new Date()) {
   const jan1 = new Date(now.getFullYear(), 0, 1);
@@ -92,21 +97,33 @@ function shuffle(items) {
   return copy;
 }
 
-/** Parses arrays or JSON-encoded database arrays */
+/** Parses arrays, JSON-encoded database arrays, or PostgreSQL text arrays */
 function toArray(value) {
   if (Array.isArray(value)) return value;
-  if (typeof value !== "string") return [];
-  try {
-    const parsed = JSON.parse(value);
-    return Array.isArray(parsed) ? parsed : [];
-  } catch {
-    return [];
+  if (!value) return [];
+  if (typeof value === "object") return [value];
+  if (typeof value === "string") {
+    try {
+      const parsed = JSON.parse(value);
+      return Array.isArray(parsed) ? parsed : [parsed];
+    } catch {
+      if (value.startsWith("{") && value.endsWith("}")) {
+        return value
+          .slice(1, -1)
+          .split(",")
+          .map((s) => s.replace(/^"|"$/g, "").trim())
+          .filter(Boolean);
+      }
+      return [value];
+    }
   }
+  return [];
 }
 
 /** Resolves highest quality product image */
 function extractImage(p) {
-  const first = toArray(p.images)[0];
+  const imagesArr = toArray(p.images);
+  const first = imagesArr[0];
   const variant = toArray(p.variants)[0];
 
   const src =
@@ -126,7 +143,7 @@ function extractImage(p) {
 function normalizeProduct(p) {
   return {
     id: p.id,
-    title: p.name || "Untitled Product",
+    title: p.name || p.title || "Untitled Product",
     price: Number(p.price || 0),
     slug: p.slug || String(p.id),
     category: (p.category || "Featured").trim(),
@@ -135,22 +152,23 @@ function normalizeProduct(p) {
   };
 }
 
-/* ─── Database: Products (market.products) ────────────────── */
-const PRODUCT_COLUMNS = `
-  p.id, p.name, p.price, p.slug, p.category,
-  p.image_url, p.main_image, p.thumbnail_url, p.images, p.variants,
-  p.is_featured, p.is_sponsored`;
+/* ─── Database: Products (Synced with getproducts.js) ─────── */
+const BASE_CONDITIONS = [
+  "p.deleted_at IS NULL",
+  "p.status != 'deleted'",
+  ...(Array.isArray(PUBLIC_CONDITIONS) ? PUBLIC_CONDITIONS : []),
+];
+const BASE_WHERE = BASE_CONDITIONS.join(" AND ");
 
-const PUBLIC_PRODUCT = `
-  p.deleted_at IS NULL
-  AND p.status NOT IN ('deleted', 'draft', 'inactive')`;
+const PRODUCT_SELECT_SQL =
+  FULL_PRODUCT_SELECT ||
+  `SELECT p.* FROM market.products p`;
 
 /** Fetches featured/sponsored items on top, mixes rotating trending products */
 export async function fetchMarketTopProducts(limit = 7) {
   const { rows } = await pool.query(
-    `SELECT ${PRODUCT_COLUMNS}
-     FROM market.products p
-     WHERE ${PUBLIC_PRODUCT}
+    `${PRODUCT_SELECT_SQL}
+     WHERE ${BASE_WHERE}
      ORDER BY p.is_sponsored DESC NULLS LAST,
               p.is_featured  DESC NULLS LAST,
               p.is_trending  DESC NULLS LAST,
@@ -172,8 +190,9 @@ export async function fetchMarketCategorySections(perCategory = 4, maxCategories
   const { rows } = await pool.query(
     `SELECT TRIM(p.category) AS category
      FROM market.products p
-     WHERE ${PUBLIC_PRODUCT}
-       AND TRIM(p.category) <> ''
+     WHERE ${BASE_WHERE}
+       AND p.category IS NOT NULL
+       AND TRIM(p.category) != ''
      GROUP BY TRIM(p.category)
      ORDER BY SUM(COALESCE(p.sold_count, 0)) DESC, COUNT(*) DESC
      LIMIT $1`,
@@ -183,9 +202,8 @@ export async function fetchMarketCategorySections(perCategory = 4, maxCategories
   const sections = await Promise.all(
     rows.map(async ({ category }) => {
       const result = await pool.query(
-        `SELECT ${PRODUCT_COLUMNS}
-         FROM market.products p
-         WHERE ${PUBLIC_PRODUCT}
+        `${PRODUCT_SELECT_SQL}
+         WHERE ${BASE_WHERE}
            AND LOWER(TRIM(p.category)) = LOWER($1)
          ORDER BY p.is_featured DESC NULLS LAST,
                   p.sold_count  DESC NULLS LAST,
@@ -451,10 +469,11 @@ export const send4DayMarketNewsletter = () => sendMarketNewsletter({ weekly: fal
 /** Instant Single Test Email (Direct to Admin Inbox) */
 export async function sendTestMarketNewsletter(targetEmail = "adeloyejoshua2020@gmail.com") {
   const products = await fetchMarketTopProducts(7);
-  if (!products.length) return { success: false, error: "No active products in market.products table" };
+  if (!products.length) return { success: false, error: "No active products in DB" };
 
   const subscriber = { name: "Adeloye", email: targetEmail };
-  const html = buildMarketNewsletterHtml(subscriber, products, await loadSections());
+  const sections = await loadSections();
+  const html = buildMarketNewsletterHtml(subscriber, products, sections);
   const resend = getClient();
 
   if (!resend) {
