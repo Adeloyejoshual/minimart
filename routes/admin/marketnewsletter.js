@@ -1,492 +1,160 @@
-// ════════════════════════════════════════════════════════════
-// FILE: services/marketnewsletter.js
-// ════════════════════════════════════════════════════════════
-//
-// Pinterest/Marketplace style email newsletter, powered by Resend.
-// Sources products using FULL_PRODUCT_SELECT & PUBLIC_CONDITIONS
-// synced directly with routes/market/helpers.js & getproducts.js.
-//
-// Exports:
-//   sendMarketNewsletter({ weekly })     Main dispatch logic
-//   sendWeeklyMarketNewsletter()         Cron/admin alias (weekly digest)
-//   send4DayMarketNewsletter()           Cron/admin alias (4-day cooldown batch)
-//   sendTestMarketNewsletter(email)      Instant test email to target inbox
-//   buildMarketNewsletterHtml()          HTML email template builder
-//   fetchMarketTopProducts(limit)        Query top & sponsored products
-//   fetchMarketCategorySections()        Query top selling category pins
-// ════════════════════════════════════════════════════════════
+// routes/admin/marketnewsletter.js
+// Dedicated admin API for the Market Newsletter.
+// Mounted at /api/admin/market-newsletter by routes/admin.js.
 
-import { Resend } from "resend";
+import express from "express";
+import { pool } from "../../config/db.js";
 import {
-  pool,
-  FULL_PRODUCT_SELECT,
-  PUBLIC_CONDITIONS,
-} from "../routes/market/helpers.js";
+  buildMarketNewsletterHtml,
+  fetchMarketTopProducts,
+  fetchMarketCategorySections,
+  sendTestMarketNewsletter,
+  send4DayMarketNewsletter,
+  sendWeeklyMarketNewsletter,
+} from "../../services/marketNewsletter.js";
 
-/* ─── Configuration ───────────────────────────────────────── */
-const toInt = (value, fallback) => {
-  const n = Number.parseInt(value, 10);
-  return Number.isFinite(n) && n >= 0 ? n : fallback;
+const router = express.Router();
+
+const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+const runInBackground = (label, task) => {
+  Promise.resolve()
+    .then(task)
+    .then((result) => console.log(`[market-newsletter] ${label} completed:`, result))
+    .catch((error) => console.error(`[market-newsletter] ${label} failed:`, error.message));
 };
 
-const FROM_ADDRESS = process.env.EMAIL_FROM || "Loemart <no-reply@loemart.com>";
-const BRAND = process.env.EMAIL_BRAND || "Loemart";
-const SUPPORT = process.env.EMAIL_SUPPORT || "support@loemart.com";
-const FRONTEND_URL = (process.env.FRONTEND_URL || "https://loemart.com").replace(/\/$/, "");
-const PLACEHOLDER = `${FRONTEND_URL}/placeholder.png`;
-
-const CFG = Object.freeze({
-  BATCH_SIZE: toInt(process.env.NL_BATCH_SIZE, 50) || 50,
-  BATCH_DELAY_MS: toInt(process.env.NL_BATCH_DELAY_MS, 1200),
-  SEND_GAP_MS: toInt(process.env.NL_SEND_GAP_MS, 600),
-  MAX_RETRIES: 2,
-  RETRY_DELAY_MS: 800,
-  DRY_RUN: process.env.NL_DRY_RUN === "true",
-  UNSUBSCRIBE_URL: `${FRONTEND_URL}/settings/notifications`,
-  USERS_TABLE: "public.users",
-  LOGS_TABLE: "public.newsletter_logs",
-});
-
-/* ─── Resend Client (Lazy Singleton) ──────────────────────── */
-let resendClient = null;
-
-function getClient() {
-  if (resendClient) return resendClient;
-  if (!process.env.RESEND_API_KEY) {
-    console.warn("[market-newsletter] ⚠️ RESEND_API_KEY is not set in environment variables");
-    return null;
-  }
-  resendClient = new Resend(process.env.RESEND_API_KEY);
-  return resendClient;
-}
-
-/* ─── Utility Helpers ─────────────────────────────────────── */
-const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
-
-const priceFormatter = new Intl.NumberFormat("en-NG", {
-  style: "currency",
-  currency: "NGN",
-  maximumFractionDigits: 0,
-});
-const formatPrice = (n) => priceFormatter.format(Number(n ?? 0));
-
-const escHtml = (str) =>
-  String(str ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
-    .replace(/'/g, "&#39;");
-
-const getFirstName = (name) => String(name ?? "").trim().split(/\s+/)[0];
-
-const productUrl = (p) => `${FRONTEND_URL}/products/${encodeURIComponent(p.slug || p.id)}`;
-
-function getWeekKey(now = new Date()) {
-  const jan1 = new Date(now.getFullYear(), 0, 1);
-  const week = Math.ceil(((now - jan1) / 86_400_000 + jan1.getDay() + 1) / 7);
-  return `${now.getFullYear()}-W${String(week).padStart(2, "0")}`;
-}
-
-function shuffle(items) {
-  const copy = [...items];
-  for (let i = copy.length - 1; i > 0; i--) {
-    const j = Math.floor(Math.random() * (i + 1));
-    [copy[i], copy[j]] = [copy[j], copy[i]];
-  }
-  return copy;
-}
-
-/** Parses arrays, JSON-encoded database arrays, or PostgreSQL text arrays */
-function toArray(value) {
-  if (Array.isArray(value)) return value;
-  if (!value) return [];
-  if (typeof value === "object") return [value];
-  if (typeof value === "string") {
-    try {
-      const parsed = JSON.parse(value);
-      return Array.isArray(parsed) ? parsed : [parsed];
-    } catch {
-      if (value.startsWith("{") && value.endsWith("}")) {
-        return value
-          .slice(1, -1)
-          .split(",")
-          .map((s) => s.replace(/^"|"$/g, "").trim())
-          .filter(Boolean);
-      }
-      return [value];
-    }
-  }
-  return [];
-}
-
-/** Resolves highest quality product image */
-function extractImage(p) {
-  const imagesArr = toArray(p.images);
-  const first = imagesArr[0];
-  const variant = toArray(p.variants)[0];
-
-  const src =
-    p.image_url ||
-    p.main_image ||
-    p.thumbnail_url ||
-    (typeof first === "string" ? first : first?.url || first?.src || first?.image_url) ||
-    variant?.image_url ||
-    variant?.image ||
-    variant?.url;
-
-  if (!src) return PLACEHOLDER;
-  if (/^https?:\/\//i.test(src)) return src;
-  return `${FRONTEND_URL}/${String(src).replace(/^\/+/, "")}`;
-}
-
-function normalizeProduct(p) {
-  return {
-    id: p.id,
-    title: p.name || p.title || "Untitled Product",
-    price: Number(p.price || 0),
-    slug: p.slug || String(p.id),
-    category: (p.category || "Featured").trim(),
-    image: extractImage(p),
-    isPriority: Boolean(p.is_sponsored || p.is_featured),
-  };
-}
-
-/* ─── Database: Products (Synced with getproducts.js) ─────── */
-const BASE_CONDITIONS = [
-  "p.deleted_at IS NULL",
-  "p.status != 'deleted'",
-  ...(Array.isArray(PUBLIC_CONDITIONS) ? PUBLIC_CONDITIONS : []),
-];
-const BASE_WHERE = BASE_CONDITIONS.join(" AND ");
-
-const PRODUCT_SELECT_SQL =
-  FULL_PRODUCT_SELECT ||
-  `SELECT p.* FROM market.products p`;
-
-/** Fetches featured/sponsored items on top, mixes rotating trending products */
-export async function fetchMarketTopProducts(limit = 7) {
-  const { rows } = await pool.query(
-    `${PRODUCT_SELECT_SQL}
-     WHERE ${BASE_WHERE}
-     ORDER BY p.is_sponsored DESC NULLS LAST,
-              p.is_featured  DESC NULLS LAST,
-              p.is_trending  DESC NULLS LAST,
-              p.sold_count   DESC NULLS LAST,
-              p.view_count   DESC NULLS LAST,
-              p.created_at   DESC
-     LIMIT $1`,
-    [Math.max(limit * 3, 30)]
-  );
-
-  const products = rows.map(normalizeProduct);
-  const priority = products.filter((p) => p.isPriority);
-  const others = products.filter((p) => !p.isPriority);
-  return [...priority, ...shuffle(others)].slice(0, limit);
-}
-
-/** Fetches top-selling categories, each with their best items */
-export async function fetchMarketCategorySections(perCategory = 4, maxCategories = 2) {
-  const { rows } = await pool.query(
-    `SELECT TRIM(p.category) AS category
-     FROM market.products p
-     WHERE ${BASE_WHERE}
-       AND p.category IS NOT NULL
-       AND TRIM(p.category) != ''
-     GROUP BY TRIM(p.category)
-     ORDER BY SUM(COALESCE(p.sold_count, 0)) DESC, COUNT(*) DESC
-     LIMIT $1`,
-    [maxCategories]
-  );
-
-  const sections = await Promise.all(
-    rows.map(async ({ category }) => {
-      const result = await pool.query(
-        `${PRODUCT_SELECT_SQL}
-         WHERE ${BASE_WHERE}
-           AND LOWER(TRIM(p.category)) = LOWER($1)
-         ORDER BY p.is_featured DESC NULLS LAST,
-                  p.sold_count  DESC NULLS LAST,
-                  p.created_at  DESC
-         LIMIT $2`,
-        [category, perCategory]
-      );
-      return { category, products: result.rows.map(normalizeProduct) };
-    })
-  );
-
-  return sections.filter((s) => s.products.length);
-}
-
-/* ─── Database: Subscribers & Dispatch Logs ───────────────── */
-const ELIGIBLE_USER = `
-  u.newsletter_opted_in = TRUE
-  AND u.email_verified = TRUE
-  AND u.status NOT IN ('banned', 'deleted', 'flagged')`;
-
-/** 4-Day Rotating Batch: Random eligible users with no send in last 4 days */
-async function fetch4DaySubscribers(limit) {
-  const { rows } = await pool.query(
-    `SELECT u.id, u.email, u.name
-     FROM ${CFG.USERS_TABLE} u
-     WHERE ${ELIGIBLE_USER}
-       AND NOT EXISTS (
-         SELECT 1 FROM ${CFG.LOGS_TABLE} nl
-         WHERE nl.user_id = u.id
-           AND nl.status = 'sent'
-           AND nl.sent_at >= NOW() - INTERVAL '4 days'
-       )
-     ORDER BY RANDOM()
-     LIMIT $1`,
-    [limit]
-  );
-  return rows;
-}
-
-/** Weekly Batch: All eligible users not yet sent this week's key */
-async function fetchWeeklySubscribers(weekKey) {
-  const { rows } = await pool.query(
-    `SELECT u.id, u.email, u.name
-     FROM ${CFG.USERS_TABLE} u
-     WHERE ${ELIGIBLE_USER}
-       AND NOT EXISTS (
-         SELECT 1 FROM ${CFG.LOGS_TABLE} nl
-         WHERE nl.user_id = u.id AND nl.week_key = $1 AND nl.status = 'sent'
-       )
-     ORDER BY u.created_at DESC`,
-    [weekKey]
-  );
-  return rows;
-}
-
-async function logSend(userId, weekKey, status, errorMsg = null) {
+router.get("/stats", async (_req, res) => {
   try {
-    await pool.query(
-      `INSERT INTO ${CFG.LOGS_TABLE}
-         (user_id, week_key, status, error_message, sent_at)
-       VALUES ($1, $2, $3, $4, NOW())
-       ON CONFLICT (user_id, week_key)
-       DO UPDATE SET status = EXCLUDED.status,
-                     error_message = EXCLUDED.error_message,
-                     sent_at = NOW()`,
-      [userId, weekKey, status, errorMsg]
-    );
-  } catch (err) {
-    console.warn(`[market-newsletter] log write failed user=${userId}:`, err.message);
-  }
-}
+    const [sent, recent, eligible, failed] = await Promise.all([
+      pool.query("SELECT COUNT(*)::INT AS count FROM public.market_newsletter_logs WHERE status = 'sent'"),
+      pool.query("SELECT COUNT(*)::INT AS count FROM public.market_newsletter_logs WHERE status = 'sent' AND sent_at >= NOW() - INTERVAL '4 days'"),
+      pool.query(`SELECT COUNT(*)::INT AS count FROM public.users
+                  WHERE newsletter_opted_in = TRUE
+                    AND email_verified = TRUE
+                    AND status NOT IN ('banned', 'deleted', 'flagged')`),
+      pool.query("SELECT COUNT(*)::INT AS count FROM public.market_newsletter_logs WHERE status = 'failed'"),
+    ]);
 
-/* ─── Email Template (Table-Based, Email-Client Compatible) ─ */
-function pinBody(p, { height, radius, titleSize, priceSize }) {
-  return `
-    <a href="${productUrl(p)}" style="text-decoration:none;display:block;">
-      <img src="${escHtml(p.image)}" alt="${escHtml(p.title)}" width="100%" height="${height}"
-           style="display:block;width:100%;height:${height}px;object-fit:cover;border-radius:${radius}px;background:#f3f4f6;" />
-      <div style="padding:8px 4px 0;">
-        <p style="margin:0 0 4px;font-size:${titleSize}px;font-weight:700;color:#111827;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(p.title)}</p>
-        <span style="font-size:${priceSize}px;font-weight:900;color:#111827;">${formatPrice(p.price)}</span>
-        <span style="font-size:11px;color:#6b7280;"> &nbsp;•&nbsp; ${escHtml(p.category)}</span>
-      </div>
-    </a>`;
-}
-
-const pinCard = (p) =>
-  `<td width="50%" style="padding:6px;vertical-align:top;">${
-    p ? pinBody(p, { height: 220, radius: 14, titleSize: 13, priceSize: 14 }) : ""
-  }</td>`;
-
-function pinGrid(products) {
-  let rows = "";
-  for (let i = 0; i < products.length; i += 2) {
-    rows += `<tr>${pinCard(products[i])}${pinCard(products[i + 1])}</tr>`;
-  }
-  return `<table width="100%" cellpadding="0" cellspacing="0" border="0" style="table-layout:fixed;">${rows}</table>`;
-}
-
-function categoryBlock({ category, products }) {
-  const url = `${FRONTEND_URL}/browse?category=${encodeURIComponent(category)}`;
-  return `
-  <tr><td style="padding:22px 20px 4px;">
-    <table width="100%"><tr>
-      <td style="font-size:17px;font-weight:900;color:#111827;">Trending in ${escHtml(category)}</td>
-      <td align="right"><a href="${url}" style="font-size:12px;font-weight:700;color:#16a34a;text-decoration:none;">See all →</a></td>
-    </tr></table>
-  </td></tr>
-  <tr><td style="padding:4px 14px 0;">${pinGrid(products)}</td></tr>`;
-}
-
-export function buildMarketNewsletterHtml(subscriber = {}, products = [], sections = []) {
-  const firstName = escHtml(getFirstName(subscriber.name) || "there");
-  const brand = escHtml(BRAND);
-  const [hero, ...rest] = products;
-  const browseUrl = `${FRONTEND_URL}/browse`;
-  const linkStyle = "color:#6b7280;text-decoration:underline;";
-
-  return `<!DOCTYPE html>
-<html><head>
-<meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/>
-<title>${firstName}, check out today's top picks on ${brand}</title>
-</head>
-<body style="margin:0;padding:0;background:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
-<table width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f4f4f5;padding:20px 0;">
-<tr><td align="center">
-<table width="600" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:16px;overflow:hidden;">
-
-  <!-- Header Logo -->
-  <tr><td style="padding:16px 20px;border-bottom:1px solid #f0f0f0;font-size:22px;font-weight:900;color:#16a34a;">${brand}</td></tr>
-
-  <!-- Greeting -->
-  <tr><td style="padding:24px 20px 6px;">
-    <h1 style="margin:0;font-size:26px;font-weight:900;color:#111827;line-height:1.2;">${firstName}, here are fresh picks for you ✨</h1>
-    <p style="margin:8px 0 0;font-size:14px;color:#6b7280;line-height:1.5;">Discover trending products and top deals from ${brand}.</p>
-  </td></tr>
-
-  <!-- Hero Spotlight -->
-  ${hero ? `<tr><td style="padding:16px 20px 4px;">${pinBody(hero, { height: 320, radius: 16, titleSize: 16, priceSize: 18 })}</td></tr>` : ""}
-
-  <!-- CTA Button -->
-  <tr><td align="center" style="padding:18px 20px 6px;">
-    <a href="${browseUrl}" style="display:inline-block;background:#111827;color:#ffffff;font-size:14px;font-weight:800;padding:13px 36px;border-radius:999px;text-decoration:none;">Explore All Deals</a>
-  </td></tr>
-
-  <!-- Grid of Pins -->
-  ${rest.length ? `
-  <tr><td style="padding:10px 20px 0;font-size:17px;font-weight:900;color:#111827;">More to explore</td></tr>
-  <tr><td style="padding:4px 14px 0;">${pinGrid(rest.slice(0, 6))}</td></tr>` : ""}
-
-  <!-- Category Blocks -->
-  ${sections.map(categoryBlock).join("")}
-
-  <!-- Footer -->
-  <tr><td style="padding:24px 20px;background:#fafafa;border-top:1px solid #f0f0f0;text-align:center;font-size:11px;color:#9ca3af;line-height:1.6;">
-    <p style="margin:0 0 8px;">You are receiving this because you subscribed to ${brand} notifications.</p>
-    <p style="margin:0;">
-      <a href="${CFG.UNSUBSCRIBE_URL}" style="${linkStyle}">Unsubscribe</a> &nbsp;•&nbsp;
-      <a href="${FRONTEND_URL}/privacy" style="${linkStyle}">Privacy Policy</a> &nbsp;•&nbsp;
-      <a href="${browseUrl}" style="${linkStyle}">Marketplace</a>
-    </p>
-    <p style="margin:8px 0 0;">© ${new Date().getFullYear()} ${brand}. All rights reserved.</p>
-  </td></tr>
-
-</table>
-</td></tr>
-</table>
-</body></html>`;
-}
-
-/* ─── Sending Logic with Resend ───────────────────────────── */
-const buildSubject = (name) =>
-  `${getFirstName(name) || "Hey"}, fresh market deals just dropped on ${BRAND} ✨`;
-
-async function sendEmail(resend, { to, subject, html }) {
-  let lastError;
-  for (let attempt = 1; attempt <= CFG.MAX_RETRIES + 1; attempt++) {
-    try {
-      const { data, error } = await resend.emails.send({
-        from: FROM_ADDRESS,
-        to: [to],
-        replyTo: SUPPORT,
-        subject,
-        html,
-        headers: { "List-Unsubscribe": `<${CFG.UNSUBSCRIBE_URL}>` },
-      });
-      if (error) throw new Error(error.message);
-      return { ok: true, id: data?.id };
-    } catch (err) {
-      lastError = err.message;
-      if (attempt <= CFG.MAX_RETRIES) await sleep(CFG.RETRY_DELAY_MS * attempt);
-    }
-  }
-  return { ok: false, error: lastError || "Unknown error" };
-}
-
-const loadSections = () =>
-  fetchMarketCategorySections().catch((err) => {
-    console.warn("[market-newsletter] category sections skipped:", err.message);
-    return [];
-  });
-
-export async function sendMarketNewsletter({ weekly = false } = {}) {
-  const startedAt = Date.now();
-  const weekKey = weekly ? getWeekKey() : `DEAL-${startedAt}`;
-  const summary = (extra) => ({
-    total: 0,
-    sent: 0,
-    failed: 0,
-    ...extra,
-    duration_seconds: ((Date.now() - startedAt) / 1000).toFixed(1),
-  });
-
-  const resend = getClient();
-  if (!CFG.DRY_RUN && !resend) return summary({ error: "RESEND_API_KEY not configured" });
-
-  const subscribers = weekly
-    ? await fetchWeeklySubscribers(weekKey)
-    : await fetch4DaySubscribers(CFG.BATCH_SIZE);
-
-  if (!subscribers.length) return summary({ message: "No subscribers due for dispatch" });
-
-  const total = subscribers.length;
-  const products = await fetchMarketTopProducts(7);
-  if (products.length < 3) return summary({ total, error: "Not enough active products in DB" });
-  const sections = await loadSections();
-
-  if (CFG.DRY_RUN) {
-    console.log(`[market-newsletter] Dry run enabled. Would dispatch to ${total} subscribers.`);
-    return summary({ total, dryRun: true });
-  }
-
-  let sent = 0;
-  let failed = 0;
-
-  for (const [index, subscriber] of subscribers.entries()) {
-    const result = await sendEmail(resend, {
-      to: subscriber.email,
-      subject: buildSubject(subscriber.name),
-      html: buildMarketNewsletterHtml(subscriber, products, sections),
+    return res.json({
+      success: true,
+      stats: {
+        total_sent: sent.rows[0]?.count || 0,
+        sent_last_4days: recent.rows[0]?.count || 0,
+        eligible_users: eligible.rows[0]?.count || 0,
+        total_failed: failed.rows[0]?.count || 0,
+      },
     });
+  } catch (error) {
+    console.error("[market-newsletter] stats:", error.message);
+    return res.status(500).json({ success: false, error: "Unable to load Market Newsletter statistics." });
+  }
+});
 
-    if (result.ok) sent++;
-    else {
-      failed++;
-      console.error(`[market-newsletter] Failed dispatch user=${subscriber.id}:`, result.error);
+router.get("/logs", async (req, res) => {
+  try {
+    const limit = Math.min(200, Math.max(1, Number.parseInt(req.query.limit, 10) || 50));
+    const values = [];
+    const where = [];
+
+    if (["sent", "failed"].includes(String(req.query.status || ""))) {
+      values.push(String(req.query.status));
+      where.push(`nl.status = $${values.length}`);
     }
 
-    await logSend(subscriber.id, weekKey, result.ok ? "sent" : "failed", result.error ?? null);
+    const search = String(req.query.search || "").trim().slice(0, 120);
+    if (search) {
+      values.push(`%${search}%`);
+      where.push(`(u.email ILIKE $${values.length} OR u.name ILIKE $${values.length})`);
+    }
 
-    const isBatchEnd = (index + 1) % CFG.BATCH_SIZE === 0;
-    await sleep(isBatchEnd ? CFG.BATCH_DELAY_MS : CFG.SEND_GAP_MS);
+    values.push(limit);
+    const whereSql = where.length ? `WHERE ${where.join(" AND ")}` : "";
+
+    const { rows } = await pool.query(
+      `SELECT nl.id, nl.week_key, nl.status, nl.error_message, nl.sent_at,
+              u.email AS user_email, u.name AS user_name
+       FROM public.market_newsletter_logs nl
+       LEFT JOIN public.users u ON u.id = nl.user_id
+       ${whereSql}
+       ORDER BY nl.sent_at DESC
+       LIMIT $${values.length}`,
+      values
+    );
+
+    return res.json({ success: true, logs: rows });
+  } catch (error) {
+    console.error("[market-newsletter] logs:", error.message);
+    return res.status(500).json({ success: false, error: "Unable to load Market Newsletter logs." });
   }
+});
 
-  const result = summary({ total, sent, failed });
-  console.log("[market-newsletter] Batch dispatch complete:", result);
-  return result;
-}
+router.post("/test", async (req, res) => {
+  try {
+    const targetEmail = String(req.body?.email || "").trim().toLowerCase();
+    if (!emailPattern.test(targetEmail)) {
+      return res.status(400).json({ success: false, error: "Enter a valid email address." });
+    }
 
-export const sendWeeklyMarketNewsletter = () => sendMarketNewsletter({ weekly: true });
-export const send4DayMarketNewsletter = () => sendMarketNewsletter({ weekly: false });
+    const result = await sendTestMarketNewsletter(targetEmail);
+    if (!result.success) return res.status(400).json(result);
 
-/** Instant Single Test Email (Direct to Admin Inbox) */
-export async function sendTestMarketNewsletter(targetEmail = "adeloyejoshua2020@gmail.com") {
-  const products = await fetchMarketTopProducts(7);
-  if (!products.length) return { success: false, error: "No active products in DB" };
+    await pool.query(
+      `INSERT INTO admin_logs (admin_id, action, target_type, details)
+       VALUES ($1, 'send_test_market_newsletter', 'market_newsletter', $2)`,
+      [req.admin?.id ?? null, `Sent Market Newsletter test to ${targetEmail}`]
+    ).catch(() => {});
 
-  const subscriber = { name: "Adeloye", email: targetEmail };
-  const sections = await loadSections();
-  const html = buildMarketNewsletterHtml(subscriber, products, sections);
-  const resend = getClient();
-
-  if (!resend) {
-    return { success: false, error: "RESEND_API_KEY is not configured" };
+    return res.json(result);
+  } catch (error) {
+    console.error("[market-newsletter] test:", error.message);
+    return res.status(500).json({ success: false, error: "Unable to send the Market Newsletter test." });
   }
+});
 
-  const result = await sendEmail(resend, {
-    to: targetEmail,
-    subject: `${buildSubject(subscriber.name)} [TEST]`,
-    html,
+router.post("/trigger-4day", async (req, res) => {
+  runInBackground("4-day dispatch", send4DayMarketNewsletter);
+  await pool.query(
+    `INSERT INTO admin_logs (admin_id, action, target_type, details)
+     VALUES ($1, 'trigger_4day_market_newsletter', 'market_newsletter', 'Started Market Newsletter 4-day batch')`,
+    [req.admin?.id ?? null]
+  ).catch(() => {});
+
+  return res.json({
+    success: true,
+    message: "Market Newsletter 4-day dispatch started in the background.",
   });
+});
 
-  return result.ok
-    ? { success: true, targetEmail, productsCount: products.length, resendId: result.id }
-    : { success: false, error: result.error };
-}
+router.post("/trigger-weekly", async (req, res) => {
+  runInBackground("weekly dispatch", sendWeeklyMarketNewsletter);
+  await pool.query(
+    `INSERT INTO admin_logs (admin_id, action, target_type, details)
+     VALUES ($1, 'trigger_weekly_market_newsletter', 'market_newsletter', 'Started Market Newsletter weekly digest')`,
+    [req.admin?.id ?? null]
+  ).catch(() => {});
+
+  return res.json({
+    success: true,
+    message: "Market Newsletter weekly dispatch started in the background.",
+  });
+});
+
+router.get("/preview", async (_req, res) => {
+  try {
+    const [products, sections] = await Promise.all([
+      fetchMarketTopProducts(7),
+      fetchMarketCategorySections(),
+    ]);
+    if (!products.length) {
+      return res.status(404).json({ success: false, error: "No active Market products are available for the preview." });
+    }
+
+    const html = buildMarketNewsletterHtml({ name: "there" }, products, sections);
+    return res.json({ success: true, html });
+  } catch (error) {
+    console.error("[market-newsletter] preview:", error.message);
+    return res.status(500).json({ success: false, error: "Unable to build the Market Newsletter preview." });
+  }
+});
+
+export default router;

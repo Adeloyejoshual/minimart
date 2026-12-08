@@ -1,5 +1,5 @@
 // ════════════════════════════════════════════════════════════
-// FILE: src/pages/admin/SuperAdmin/NewsletterAdmin.jsx
+// FILE: src/page/admin/SuperAdmin/MarketNewsletterAdmin.jsx
 // Standalone Newsletter Admin Dashboard
 // Works with or without external `api` or `confirm` props
 // ════════════════════════════════════════════════════════════
@@ -129,12 +129,12 @@ export default function NewsletterAdmin({ api: customApi, confirm: customConfirm
   const loadStats = useCallback(async () => {
     try {
       setLoadingStats(true);
-      const { data } = await api.get("/newsletter/stats");
+      const { data } = await api.get("/market-newsletter/stats");
       if (data?.success && data?.stats) {
         setStats(data.stats);
       }
     } catch (err) {
-      console.warn("[NewsletterAdmin] stats load error:", err.message);
+      console.warn("[MarketNewsletterAdmin] stats load error:", err.message);
     } finally {
       setLoadingStats(false);
     }
@@ -147,7 +147,7 @@ export default function NewsletterAdmin({ api: customApi, confirm: customConfirm
       if (statusFilter) params.append("status", statusFilter);
       if (searchQuery.trim()) params.append("search", searchQuery.trim());
 
-      const { data } = await api.get(`/newsletter/logs?${params.toString()}`);
+      const { data } = await api.get(`/market-newsletter/logs?${params.toString()}`);
       if (data?.success) {
         setLogs(data.logs || []);
       }
@@ -183,7 +183,7 @@ export default function NewsletterAdmin({ api: customApi, confirm: customConfirm
 
     setSendingTest(true);
     try {
-      const { data } = await api.post("/newsletter/test", { email: testEmail.trim() });
+      const { data } = await api.post("/market-newsletter/test", { email: testEmail.trim() });
       if (data?.success) {
         setBanner({
           type: "success",
@@ -213,9 +213,9 @@ export default function NewsletterAdmin({ api: customApi, confirm: customConfirm
       action: async () => {
         setActionBusy(true);
         try {
-          const { data } = await api.post("/newsletter/trigger-4day");
+          const { data } = await api.post("/market-newsletter/trigger-4day");
           if (data?.success) {
-            setBanner({ type: "success", text: data.message || "4-Day deal batch started!" });
+            setBanner({ type: "success", text: data.message || "Market Newsletter 4-day dispatch started!" });
             setTimeout(() => {
               loadStats();
               loadLogs();
@@ -235,14 +235,14 @@ export default function NewsletterAdmin({ api: customApi, confirm: customConfirm
 
   const handleTriggerWeekly = () => {
     requestConfirmation({
-      title: "Broadcast Weekly Deal Digest?",
-      body: "This will broadcast this week's Pinterest-style digest to ALL eligible subscribers who haven't received it yet this week.",
+      title: "Broadcast Weekly Market Digest?",
+      body: "This will broadcast this week's Market product digest to ALL eligible subscribers who haven't received it yet this week.",
       confirm: "Broadcast Weekly Digest",
       danger: true,
       action: async () => {
         setActionBusy(true);
         try {
-          const { data } = await api.post("/newsletter/trigger-weekly");
+          const { data } = await api.post("/market-newsletter/trigger-weekly");
           if (data?.success) {
             setBanner({ type: "success", text: data.message || "Weekly campaign started in background!" });
             setTimeout(() => {
@@ -266,7 +266,7 @@ export default function NewsletterAdmin({ api: customApi, confirm: customConfirm
     setShowPreview(true);
     setLoadingPreview(true);
     try {
-      const { data } = await api.get("/newsletter/preview");
+      const { data } = await api.get("/market-newsletter/preview");
       const htmlContent = typeof data === "string" ? data : data?.html || "";
       setPreviewHtml(htmlContent);
     } catch (err) {
@@ -333,10 +333,10 @@ export default function NewsletterAdmin({ api: customApi, confirm: customConfirm
           </div>
           <div>
             <h2 style={{ margin: 0, fontSize: "1.15rem", fontWeight: 700, color: "var(--text, #111827)" }}>
-              Marketplace Deal Newsletter
+              Market Newsletter
             </h2>
             <p style={{ margin: 0, fontSize: "0.8rem", color: "var(--muted, #6b7280)", marginTop: "2px" }}>
-              Automated Pinterest-style deal campaigns powered by Resend &amp; market.products
+              Automated Market product discovery campaigns powered by Resend &amp; market.products
             </p>
           </div>
         </div>
@@ -676,7 +676,7 @@ export default function NewsletterAdmin({ api: customApi, confirm: customConfirm
               Recent Dispatch Activity
             </h3>
             <p style={{ margin: 0, fontSize: "0.75rem", color: "#6b7280", marginTop: "2px" }}>
-              Real-time delivery logs from <code>public.newsletter_logs</code>
+              Real-time delivery logs from <code>public.market_newsletter_logs</code>
             </p>
           </div>
 
@@ -967,7 +967,7 @@ export default function NewsletterAdmin({ api: customApi, confirm: customConfirm
               }}
             >
               <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontWeight: 700, fontSize: "0.88rem", color: "#111827" }}>
-                <FiEye color="#10b981" /> Live Pinterest Newsletter Preview
+                <FiEye color="#10b981" /> Live Market Newsletter Preview
               </div>
               <button
                 onClick={() => setShowPreview(false)}
