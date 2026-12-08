@@ -28,7 +28,8 @@ import couponRedemptionRouter    from "./admin/couponRedemption.js";
 import subscriptionAdminRouter   from "./admin/subscriptionAdmin.js";
 import supportAdminRouter        from "./admin/support.js";
 import activityLogsRouter        from "./admin/activityLogs.js";
-import newsletterAdminRouter     from "./admin/newsletter.js";  // ← Powered by services/marketnewsletter.js
+import newsletterAdminRouter     from "./admin/newsletter.js";  // Deal Newsletter
+import marketNewsletterAdminRouter from "./admin/marketnewsletter.js"; // Market Newsletter
 import spinwheelAdminRouter      from "./admin/spinwheel.js";   // ← Spin & Win
 
 const router     = express.Router();
@@ -453,7 +454,8 @@ router.use("/coupon-redemption", verifyAdmin, couponRedemptionRouter);
 router.use("/subscriptions",     verifyAdmin, subscriptionAdminRouter);
 router.use("/support",           verifyAdmin, supportAdminRouter);
 router.use("/activity-logs",     verifyAdmin, activityLogsRouter);
-router.use("/newsletter",        verifyAdmin, newsletterAdminRouter);  // ← /api/admin/newsletter (marketnewsletter.js)
+router.use("/newsletter",        verifyAdmin, newsletterAdminRouter);
+router.use("/market-newsletter", verifyAdmin, marketNewsletterAdminRouter);
 router.use("/spinwheel",         verifyAdmin, spinwheelAdminRouter);   // ← Spin & Win
 
 export default router;
