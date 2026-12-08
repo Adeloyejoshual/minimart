@@ -161,10 +161,18 @@ function extractImage(p) {
 }
 
 function normalizeProduct(p) {
+  const price = Number(p.price || 0);
+  const originalPrice = Number(p.original_price || 0);
+  const hasDiscount = Number.isFinite(originalPrice) && originalPrice > price && price > 0;
+
   return {
     id: p.id,
     title: p.name || p.title || "Untitled Product",
-    price: Number(p.price || 0),
+    price,
+    originalPrice: hasDiscount ? originalPrice : null,
+    discountPercent: hasDiscount
+      ? Math.round(((originalPrice - price) / originalPrice) * 100)
+      : 0,
     slug: p.slug || String(p.id),
     category: (p.category || "Featured").trim(),
     image: extractImage(p),
@@ -298,13 +306,23 @@ async function logSend(userId, weekKey, status, errorMsg = null) {
 
 /* ─── Email Template (Table-Based, Email-Client Compatible) ─ */
 function pinBody(p, { height, radius, titleSize, priceSize }) {
+  const discountMarkup = p.discountPercent > 0
+    ? `
+        <span style="display:inline-block;margin:0 0 6px;padding:4px 8px;border-radius:999px;background:#fff0e8;color:#e65300;font-size:11px;font-weight:800;">${p.discountPercent}% OFF</span>
+        <div style="line-height:1.5;">
+          <span style="font-size:${priceSize}px;font-weight:900;color:#111827;">${formatPrice(p.price)}</span>
+          <span style="margin-left:6px;font-size:12px;color:#9ca3af;text-decoration:line-through;">${formatPrice(p.originalPrice)}</span>
+        </div>
+        <p style="margin:2px 0 0;font-size:11px;font-weight:700;color:#16a34a;">Save ${formatPrice(p.originalPrice - p.price)}</p>`
+    : `<span style="font-size:${priceSize}px;font-weight:900;color:#111827;">${formatPrice(p.price)}</span>`;
+
   return `
     <a href="${productUrl(p)}" style="text-decoration:none;display:block;">
       <img src="${escHtml(p.image)}" alt="${escHtml(p.title)}" width="100%" height="${height}"
            style="display:block;width:100%;height:${height}px;object-fit:cover;border-radius:${radius}px;background:#f3f4f6;" />
       <div style="padding:8px 4px 0;">
         <p style="margin:0 0 4px;font-size:${titleSize}px;font-weight:700;color:#111827;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(p.title)}</p>
-        <span style="font-size:${priceSize}px;font-weight:900;color:#111827;">${formatPrice(p.price)}</span>
+        ${discountMarkup}
         <span style="font-size:11px;color:#6b7280;"> &nbsp;•&nbsp; ${escHtml(p.category)}</span>
       </div>
     </a>`;
