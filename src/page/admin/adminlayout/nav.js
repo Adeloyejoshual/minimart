@@ -1,3 +1,5 @@
+// src/pages/admin/adminlayout/helpers.js
+
 export const NAV = [
   { g: "Dashboard" },
   { id: "overview",            icon: "◈",  label: "Overview" },
@@ -23,7 +25,8 @@ export const NAV = [
   { id: "coupon_redemption",   icon: "🎟️", label: "Redeem Coupons" },
 
   { g: "Marketing" },
-  { id: "market_newsletter",   icon: "✉️",  label: "Market Newsletter" },
+  { id: "newsletter",          icon: "✉️",  label: "Deal Newsletter" },
+  { id: "market_newsletter",   icon: "🛍️", label: "Market Newsletter" },
   { id: "spin_wheel",          icon: "🎡", label: "Spin & Win" },
 
   { g: "Moderation" },
