@@ -1,15 +1,10 @@
 /**
- * server.js — v5.3
- * ─────────────────────────────────────────────────────────────
- * Added:
- * ✓ Google Shopping XML Feed (/google-shopping-feed.xml)
- * ✓ Dynamic Product Image Sitemap (/sitemap-products.xml) for Google Lens
- *
- * Preserved from v5.2:
- * ✓ Public Seller Storefront routes (/api/sellers, /api/stores)
- * ✓ All v4/v5 features, delivery, webhooks & crons
- * ✓ Integrated 4-Day Deal Newsletter cron job
+ * server.js — v5.4
+ * Loemart marketplace API, feeds, SSR and scheduled jobs.
  */
+
+// Must stay first: loads .env before any other module reads process.env.
+import "dotenv/config";
 
 import express           from "express";
 import cors              from "cors";
@@ -18,34 +13,107 @@ import rateLimit         from "express-rate-limit";
 import path              from "path";
 import http              from "http";
 import crypto            from "crypto";
-import dotenv            from "dotenv";
 import { fileURLToPath } from "url";
 import { Pool }          from "pg";
 
-dotenv.config();
+import { initSocket, getOnlineCount } from "./socket.js";
 
-const __filename = fileURLToPath(import.meta.url);
-const __dirname  = path.dirname(__filename);
+/* ── Payments + checkout ── */
+import paymentRouter, { webhookRouter } from "./routes/payment.js";
+import flwWebhookRouter                 from "./routes/webhooks/flutterwave.js";
+import checkoutRouter                   from "./routes/checkout/index.js";
+import checkoutWebhookRouter            from "./routes/checkout/webhook.js";
+import buyerReceiptRouter               from "./routes/buyer/receipt.js";
+
+/* ── Auth ── */
+import authRouter           from "./routes/auth.routes.js";
+import forgotPasswordRouter from "./routes/forgotPassword.js";
+import resetPasswordRouter  from "./routes/resetPassword.js";
+import sellerAuthRouter     from "./routes/sellerAuth.routes.js";
+
+/* ── Seller ── */
+import sellerOnboardingRouter    from "./routes/sellerOnboarding.routes.js";
+import sellerOrderRouter         from "./routes/seller/order.js";
+import sellerProductRouter       from "./routes/seller/product.js";
+import sellerPayoutRouter        from "./routes/seller/payout.js";
+import sellerSettingsRouter      from "./routes/seller/settings.js";
+import sellerNotificationsRouter from "./routes/seller/notifications.js";
+import sellerProfileRouter       from "./routes/sellerprofile.js";
+import sellerDashboardRouter     from "./routes/dashboard.js";
+import publicSellerRouter        from "./routes/publicSeller.routes.js";
+
+/* ── Admin + internal ── */
+import adminRouter          from "./routes/admin.js";
+import adminDeliveryRouter  from "./routes/admin/delivery.js";
+import deliveryHealthRouter from "./routes/internal/deliveryHealth.js";
+
+/* ── Products ── */
+import marketRouter        from "./routes/market/index.js";
+import marketDetailRouter  from "./routes/marketDetail/index.js";
+import productDetailRouter from "./routes/productDetail.js";
+import cartRouter          from "./routes/cart/index.js";
+import addProductRouter    from "./routes/addproduct.js";
+import editProductRouter   from "./routes/editproduct.js";
+import promotePlansRouter  from "./routes/promoteplans.js";
+
+/* ── Users + messaging ── */
+import userRouter          from "./routes/users.js";
+import editProfileRouter   from "./routes/editProfile.js";
+import messagesRouter      from "./routes/messages.js";
+import conversationsRouter from "./routes/conversations.js";
+
+/* ── Platform ── */
+import searchRouter        from "./routes/search.js";
+import homepageRouter      from "./routes/homepage.js";
+import notificationsRouter from "./routes/notifications.js";
+import walletRouter        from "./routes/wallets.js";
+import p2pRouter           from "./routes/p2p.js";
+import verificationRouter  from "./routes/verification.js";
+import couponsRouter       from "./routes/coupons.js";
+import spinwheelRouter     from "./routes/spinwheel.js";
+import referralRouter      from "./routes/referrals.js";
+import leaderboardRouter   from "./routes/leaderboard.js";
+import favoritesRouter     from "./routes/favorites.js";
+import subscriptionRouter  from "./routes/subscription/index.js";
+import settingsRouter      from "./routes/settings.js";
+import supportRouter       from "./routes/support.js";
+import airtimeCouponRouter, { initSchema as initAirtimeSchema }
+  from "./routes/airtimeCoupons.js";
+
+/* ── SSR, sitemaps, feeds ── */
+import ssrRouter            from "./routes/ssr.js";
+import sitemapRouter        from "./routes/sitemap.js";
+import googleShoppingRouter from "./routes/googleShopping.routes.js";
+import productSitemapRouter from "./routes/productSitemap.routes.js";
+
+/* ── Jobs + services ── */
+import { startListingExpiryJob } from "./jobs/listingExpiry.js";
+import { startCleanupJob }       from "./jobs/cleanupDeletedProducts.js";
+import { autoConfirmDeliveries } from "./jobs/autoConfirmDeliveries.js";
+import { initLeaderboardCron }   from "./services/leaderboardCron.js";
+import { purgeDeletedAccounts }  from "./crons/purgeDeletedAccounts.js";
+import { processInactiveUsers }  from "./services/inactiveUsers.js";
+import { sendWeeklyNewsletter, send4DayDealNewsletter }
+  from "./services/pinterestNewsletter.js";
+import { ensureDeliveryIntegrationSchema, startDeliveryIntegrationJob }
+  from "./services/deliveryIntegration.js";
+
+/* ════════════════ CONFIG ════════════════ */
+const __dirname  = path.dirname(fileURLToPath(import.meta.url));
+const PUBLIC_DIR = path.join(__dirname, "public");
+const DIST_DIR   = path.join(__dirname, "dist");
 const IS_PROD    = process.env.NODE_ENV === "production";
+const PORT       = Number(process.env.PORT) || 5000;
 
-/* ════════════════════════════════════════════════════════════
-   ENV VALIDATION
-════════════════════════════════════════════════════════════ */
-const REQUIRED_ENV = [
-  "COCKROACH_URI",
-  "JWT_SECRET",
-  "PAYSTACK_SECRET_KEY",
-];
+const missing = ["COCKROACH_URI", "JWT_SECRET", "PAYSTACK_SECRET_KEY"]
+  .filter((key) => !process.env[key]);
 
-const missing = REQUIRED_ENV.filter((k) => !process.env[k]);
 if (missing.length) {
-  missing.forEach((k) => console.error(`❌  Missing env var: ${k}`));
+  console.error(`❌ Missing env vars: ${missing.join(", ")}`);
   process.exit(1);
 }
 
-/* ════════════════════════════════════════════════════════════
-   DATABASE
-════════════════════════════════════════════════════════════ */
+/* ════════════════ DATABASE ════════════════ */
 export const pool = new Pool({
   connectionString            : process.env.COCKROACH_URI,
   ssl                         : { rejectUnauthorized: false },
@@ -58,608 +126,350 @@ export const pool = new Pool({
   application_name            : "loemart-server",
 });
 
-pool.on("error", (err) =>
-  console.error("🔥 [pool] idle client error:", err.message)
-);
+pool.on("error", (err) => console.error("🔥 [pool] idle client error:", err.message));
 
-/* ════════════════════════════════════════════════════════════
-   APP + HTTP SERVER
-════════════════════════════════════════════════════════════ */
+/* ════════════════ APP + SOCKET ════════════════ */
 const app    = express();
-const PORT   = Number(process.env.PORT) || 5000;
 const server = http.createServer(app);
 
 app.set("trust proxy", 1);
 
-/* ════════════════════════════════════════════════════════════
-   SOCKET.IO
-════════════════════════════════════════════════════════════ */
-import { initSocket, getOnlineCount } from "./socket.js";
+const CLIENT_ORIGIN = process.env.CLIENT_ORIGIN || "*";
+export const io = initSocket(server, CLIENT_ORIGIN);
 
-const ALLOWED_ORIGIN = process.env.CLIENT_ORIGIN || "*";
-export const io      = initSocket(server, ALLOWED_ORIGIN);
-
-/* ════════════════════════════════════════════════════════════
-   IN-MEMORY CACHE
-════════════════════════════════════════════════════════════ */
-const _cache    = new Map();
+/* ════════════════ CACHE ════════════════ */
+const cache     = new Map();
 const CACHE_TTL = 60_000;
 
 export const setCache = (key, value, ttl = CACHE_TTL) =>
-  _cache.set(key, { value, expires: Date.now() + ttl });
+  cache.set(key, { value, expires: Date.now() + ttl });
 
 export const getCache = (key) => {
-  const item = _cache.get(key);
-  if (!item)                     return null;
-  if (Date.now() > item.expires) { _cache.delete(key); return null; }
+  const item = cache.get(key);
+  if (!item) return null;
+  if (Date.now() > item.expires) {
+    cache.delete(key);
+    return null;
+  }
   return item.value;
 };
 
-export const deleteCache       = (key)    => _cache.delete(key);
+export const deleteCache = (key) => cache.delete(key);
+
 export const clearCachePattern = (prefix) => {
-  for (const key of _cache.keys())
-    if (key.startsWith(prefix)) _cache.delete(key);
+  for (const key of cache.keys())
+    if (key.startsWith(prefix)) cache.delete(key);
 };
 
-const _cacheEviction = setInterval(() => {
+const cacheEviction = setInterval(() => {
   const now = Date.now();
-  for (const [k, v] of _cache.entries())
-    if (now > v.expires) _cache.delete(k);
+  for (const [key, item] of cache)
+    if (now > item.expires) cache.delete(key);
 }, 60_000);
-_cacheEviction.unref();
+cacheEviction.unref();
 
-/* ════════════════════════════════════════════════════════════
-   CORS
-════════════════════════════════════════════════════════════ */
-const HARD_ALLOWED = [
+/* ════════════════ SECURITY ════════════════ */
+const envOrigins = CLIENT_ORIGIN.split(",")
+  .map((s) => s.trim())
+  .filter((s) => s && s !== "*");
+
+const allowedOrigins = new Set([
+  ...envOrigins,
   "https://www.loemart.com",
   "https://loemart.com",
   "https://loemart-delivery.onrender.com",
   "http://localhost:5173",
   "http://localhost:3000",
   "http://localhost:4173",
-];
+]);
 
-const _envOrigins = ALLOWED_ORIGIN === "*"
-  ? []
-  : ALLOWED_ORIGIN.split(",").map((s) => s.trim()).filter(Boolean);
-
-const ALLOWED_ORIGINS = new Set([..._envOrigins, ...HARD_ALLOWED]);
+// Wildcard access is only honoured outside production.
+const allowAnyOrigin = !IS_PROD && CLIENT_ORIGIN === "*";
 
 const corsOptions = {
   origin(origin, cb) {
-    if (!origin || ALLOWED_ORIGIN === "*" || ALLOWED_ORIGINS.has(origin))
-      return cb(null, true);
+    if (!origin || allowAnyOrigin || allowedOrigins.has(origin)) return cb(null, true);
     console.warn("[CORS] blocked:", origin);
     cb(new Error(`CORS blocked: ${origin}`));
   },
   credentials    : true,
   methods        : ["GET", "POST", "PUT", "PATCH", "DELETE", "OPTIONS"],
-  allowedHeaders : [
-    "Content-Type",
-    "Authorization",
-    "x-requested-with",
-    "x-request-id",
-  ],
+  allowedHeaders : ["Content-Type", "Authorization", "x-requested-with", "x-request-id"],
 };
 
 app.use(cors(corsOptions));
-app.options("*", cors({ origin: true, credentials: true }));
+app.options("*", cors(corsOptions));
 
-/* ════════════════════════════════════════════════════════════
-   HELMET
-════════════════════════════════════════════════════════════ */
 app.use(helmet({
   contentSecurityPolicy     : false,
   crossOriginEmbedderPolicy : false,
   crossOriginOpenerPolicy   : { policy: "same-origin-allow-popups" },
-  hsts                      : IS_PROD
+  hsts: IS_PROD
     ? { maxAge: 31_536_000, includeSubDomains: true, preload: true }
     : false,
-  referrerPolicy            : { policy: "strict-origin-when-cross-origin" },
+  referrerPolicy: { policy: "strict-origin-when-cross-origin" },
 }));
 
-/* ════════════════════════════════════════════════════════════
-   STATIC UPLOADS
-════════════════════════════════════════════════════════════ */
-app.use(
-  "/uploads",
-  express.static(path.join(__dirname, "uploads"), {
-    maxAge : "7d",
-    etag   : true,
-  })
-);
+app.use("/uploads", express.static(path.join(__dirname, "uploads"), { maxAge: "7d" }));
 
-/* ════════════════════════════════════════════════════════════
-   RATE LIMITERS
-════════════════════════════════════════════════════════════ */
-const ipKey = (req) =>
-  req.headers["x-forwarded-for"]?.split(",")[0].trim() ??
-  req.socket.remoteAddress ??
-  "unknown";
-
-const globalLimiter = rateLimit({
-  windowMs        : 60_000,
-  max             : IS_PROD ? 120 : 1_000,
-  standardHeaders : true,
-  legacyHeaders   : false,
-  keyGenerator    : ipKey,
-  handler         : (_req, res) =>
-    res.status(429).json({ success: false, message: "Too many requests." }),
+/* Request ID + logger (before webhooks so they are traced too) */
+app.use((req, res, next) => {
+  req.requestId = req.headers["x-request-id"] || crypto.randomUUID();
+  res.setHeader("X-Request-Id", req.requestId);
+  if (process.env.NODE_ENV !== "test")
+    console.log(`${new Date().toISOString()} | ${req.method} ${req.originalUrl}`);
+  next();
 });
 
-const uploadLimiter = rateLimit({
-  windowMs        : 60_000,
-  max             : IS_PROD ? 20 : 200,
-  standardHeaders : true,
-  legacyHeaders   : false,
-  keyGenerator    : ipKey,
-  handler         : (_req, res) =>
-    res.status(429).json({
-      success : false,
-      message : "Too many upload requests. Please wait a moment.",
-    }),
-});
+/* ════════════════ RATE LIMITERS ════════════════ */
+// The default key is req.ip, which respects "trust proxy".
+const createLimiter = (max, message) =>
+  rateLimit({
+    windowMs        : 60_000,
+    max,
+    standardHeaders : true,
+    legacyHeaders   : false,
+    handler         : (_req, res) => res.status(429).json({ success: false, message }),
+  });
 
-/* ════════════════════════════════════════════════════════════
-   ROUTE IMPORTS
-════════════════════════════════════════════════════════════ */
-
-/* ── Payments ── */
-import paymentRouter, { webhookRouter } from "./routes/payment.js";
-import flwWebhookRouter                 from "./routes/webhooks/flutterwave.js";
-
-/* ── Checkout ── */
-import checkoutRouter        from "./routes/checkout/index.js";
-import checkoutWebhookRouter from "./routes/checkout/webhook.js";
-
-/* ── Buyer receipt confirmation ── */
-import buyerReceiptRouter from "./routes/buyer/receipt.js";
-
-/* ── Marketplace auth (public.users) ── */
-import authRouter           from "./routes/auth.routes.js";
-import forgotPasswordRouter from "./routes/forgotPassword.js";
-import resetPasswordRouter  from "./routes/resetPassword.js";
-
-/* ── Seller auth (market.users) ── */
-import sellerAuthRouter from "./routes/sellerAuth.routes.js";
-
-/* ── Seller sub-routes ── */
-import sellerOnboardingRouter    from "./routes/sellerOnboarding.routes.js";
-import sellerOrderRouter         from "./routes/seller/order.js";
-import sellerProductRouter       from "./routes/seller/product.js";
-import sellerPayoutRoutes        from "./routes/seller/payout.js";
-import sellerSettingsRouter      from "./routes/seller/settings.js";
-import sellerNotificationsRouter from "./routes/seller/notifications.js";
-import sellerProfileRouter       from "./routes/sellerprofile.js";
-
-/* ── Seller Dashboard (legacy) ── */
-import sellerDashboardRouter from "./routes/dashboard.js";
-
-/* ── Public Seller Storefront ── */
-import publicSellerRouter from "./routes/publicSeller.routes.js";
-
-/* ── Admin delivery management ── */
-import adminDeliveryRouter from "./routes/admin/delivery.js";
-import deliveryHealthRouter from "./routes/internal/deliveryHealth.js";
-
-/* ── Marketplace products ── */
-import marketRouter        from "./routes/market/index.js";
-import marketDetailRouter  from "./routes/marketDetail/index.js";
-import productDetailRouter from "./routes/productDetail.js";
-import cartRouter          from "./routes/cart/index.js";
-import addproductRouter    from "./routes/addproduct.js";
-import editproductRouter   from "./routes/editproduct.js";
-import promotePlansRouter  from "./routes/promoteplans.js";
-
-/* ── Users ── */
-import userRouter        from "./routes/users.js";
-import editProfileRouter from "./routes/editProfile.js";
-
-/* ── Messaging ── */
-import messagesRouter      from "./routes/messages.js";
-import conversationsRouter from "./routes/conversations.js";
-
-/* ── Platform ── */
-import adminRouter         from "./routes/admin.js";
-import searchRouter        from "./routes/search.js";
-import homepageRouter      from "./routes/homepage.js";
-import notificationsRouter from "./routes/notifications.js";
-import walletRoutes        from "./routes/wallets.js";
-import p2pRouter           from "./routes/p2p.js";
-import verificationRouter  from "./routes/verification.js";
-import couponsRouter       from "./routes/coupons.js";
-import spinwheelRouter     from "./routes/spinwheel.js";
-import referralRoutes      from "./routes/referrals.js";
-import leaderboardRoutes   from "./routes/leaderboard.js";
-import favoritesRouter     from "./routes/favorites.js";
-import subscriptionRouter  from "./routes/subscription/index.js";
-
-/* ── Airtime ── */
-import airtimeCouponRoutes, { initSchema as initAirtimeSchema }
-  from "./routes/airtimeCoupons.js";
-
-/* ── Settings + Support ── */
-import settingsRouter from "./routes/settings.js";
-import supportRouter  from "./routes/support.js";
-
-/* ── SSR + Sitemap + Feeds ── */
-import ssrRouter             from "./routes/ssr.js";
-import sitemapRouter         from "./routes/sitemap.js";
-import googleShoppingRouter  from "./routes/googleShopping.routes.js";
-import productSitemapRouter  from "./routes/productSitemap.routes.js";
-
-/* ── Background jobs ── */
-import { startListingExpiryJob }    from "./jobs/listingExpiry.js";
-import { startCleanupJob }          from "./jobs/cleanupDeletedProducts.js";
-import { autoConfirmDeliveries }    from "./jobs/autoConfirmDeliveries.js";
-import { initLeaderboardCron }      from "./services/leaderboardCron.js";
-import { purgeDeletedAccounts }     from "./crons/purgeDeletedAccounts.js";
-
-/* ── Email services ── */
-import { sendWeeklyNewsletter, send4DayDealNewsletter } from "./services/weeklyNewsletter.js";
-import { processInactiveUsers } from "./services/inactiveUsers.js";
-import { ensureDeliveryIntegrationSchema, startDeliveryIntegrationJob } from "./services/deliveryIntegration.js";
-
-/* ════════════════════════════════════════════════════════════
-   WEBHOOKS — MUST be before body parsers
-════════════════════════════════════════════════════════════ */
-
-/* ── Paystack webhook ── */
-app.use(
-  "/api/payment/webhook",
-  express.raw({ type: "*/*" }),
-  webhookRouter
+const globalLimiter  = createLimiter(IS_PROD ? 120 : 1_000, "Too many requests.");
+const captureLimiter = createLimiter(30, "Too many requests.");
+const uploadLimiter  = createLimiter(
+  IS_PROD ? 20 : 200,
+  "Too many upload requests. Please wait a moment."
 );
 
-/* ── Flutterwave webhook ── */
+/* ════════════════ WEBHOOKS (before body parsers) ════════════════ */
+const rawBody = express.raw({ type: "*/*" });
+
+const parseJson = (buffer) => {
+  const raw = buffer?.toString?.() ?? "";
+  try {
+    return JSON.parse(raw);
+  } catch {
+    return { _raw: raw };
+  }
+};
+
+app.use("/api/payment/webhook", rawBody, webhookRouter);
+
 app.use(
   "/api/webhooks/flutterwave",
-  express.raw({ type: "*/*" }),
+  rawBody,
   (req, _res, next) => {
-    const raw = req.body?.toString?.() ?? "";
-    try {
-      req.body = JSON.parse(raw);
-    } catch (parseErr) {
-      console.warn(
-        "[webhook/flw] Body parse failed — passing raw string.",
-        "Error:", parseErr.message,
-        "| Raw (first 200):", raw.slice(0, 200)
-      );
-      req.body = { _raw: raw };
-    }
+    req.body = parseJson(req.body);
+    if (req.body?._raw !== undefined) console.warn("[webhook/flw] body is not valid JSON");
     next();
   },
   flwWebhookRouter
 );
 
-/* ── Flutterwave audit capture ── */
-app.post(
-  "/api/webhooks/flw-capture",
-  express.raw({ type: "*/*" }),
-  async (req, res) => {
-    const raw  = req.body?.toString?.() ?? "";
-    const body = (() => {
-      try   { return JSON.parse(raw); }
-      catch { return { _raw: raw };   }
-    })();
+app.use("/api/checkout/webhook/payment", rawBody, checkoutWebhookRouter);
 
-    console.log("[webhook/flw-capture] event:", body?.event ?? "unknown");
+/* Debug capture: off unless FLW_CAPTURE_ENABLED=true */
+if (process.env.FLW_CAPTURE_ENABLED === "true") {
+  app.post("/api/webhooks/flw-capture", captureLimiter, rawBody, async (req, res) => {
+    const body = parseJson(req.body);
+    const { authorization, cookie, "verif-hash": _hash, ...headers } = req.headers;
 
     try {
       await pool.query(
-        `INSERT INTO market.webhook_logs
-           (source, event, payload, headers, created_at)
+        `INSERT INTO market.webhook_logs (source, event, payload, headers, created_at)
          VALUES ('flw_capture', $1, $2, $3, NOW())`,
-        [
-          body?.event ?? "unknown",
-          JSON.stringify(body),
-          JSON.stringify(req.headers),
-        ]
+        [body?.event ?? "unknown", JSON.stringify(body), JSON.stringify(headers)]
       );
-    } catch (dbErr) {
-      console.warn("[webhook/flw-capture] DB insert failed:", dbErr.message);
+    } catch (err) {
+      console.warn("[webhook/flw-capture] DB insert failed:", err.message);
     }
+    res.status(200).json({ captured: true });
+  });
+}
 
-    return res.status(200).json({ captured: true });
-  }
-);
-
-/* ── Checkout payment webhook ── */
-app.use(
-  "/api/checkout/webhook/payment",
-  express.raw({ type: "*/*" }),
-  checkoutWebhookRouter
-);
-
-/* ════════════════════════════════════════════════════════════
-   BODY PARSERS — after webhooks
-════════════════════════════════════════════════════════════ */
+/* ════════════════ PARSERS + GLOBAL LIMIT ════════════════ */
 app.use(express.json({ limit: "10mb" }));
 app.use(express.urlencoded({ extended: true, limit: "10mb" }));
-
-/* ════════════════════════════════════════════════════════════
-   REQUEST ID
-════════════════════════════════════════════════════════════ */
-app.use((req, res, next) => {
-  const id      = req.headers["x-request-id"] || crypto.randomUUID();
-  req.requestId = id;
-  res.setHeader("X-Request-Id", id);
-  next();
-});
-
-/* ════════════════════════════════════════════════════════════
-   REQUEST LOGGER
-════════════════════════════════════════════════════════════ */
-app.use((req, _res, next) => {
-  if (process.env.NODE_ENV !== "test")
-    console.log(
-      `${new Date().toISOString()} | ${req.method} ${req.originalUrl}`
-    );
-  next();
-});
-
-/* ════════════════════════════════════════════════════════════
-   GLOBAL RATE LIMIT
-════════════════════════════════════════════════════════════ */
 app.use(globalLimiter);
-
-/* ════════════════════════════════════════════════════════════
-   API ROUTES
-════════════════════════════════════════════════════════════ */
-
-/* ── Payments ── */
-app.use("/api/payment", paymentRouter);
-
-/* ── Checkout ── */
-app.use("/api/checkout/orders", buyerReceiptRouter);
-app.use("/api/checkout",        checkoutRouter);
-
-/* ── Marketplace auth (public.users) ── */
-app.use("/api/auth", authRouter);
-app.use("/api/auth", forgotPasswordRouter);
-app.use("/api/auth", resetPasswordRouter);
-
-/* ── Seller auth (market.users) ── */
-app.use("/api/seller-auth", sellerAuthRouter);
-
-/* ── Seller onboarding ── */
-app.use("/api/seller-onboarding", sellerOnboardingRouter);
-
-/* ── Seller sub-routes ── */
-app.use("/api/seller/orders",        sellerOrderRouter);
-app.use("/api/seller/products",      sellerProductRouter);
-app.use("/api/seller/payout",        sellerPayoutRoutes);
-app.use("/api/seller/settings",      sellerSettingsRouter);
-app.use("/api/seller/notifications", sellerNotificationsRouter);
-app.use("/api/seller",               sellerProfileRouter);
-
-/* ── Seller Dashboard (legacy) ── */
-app.use("/api/seller-dashboard", sellerDashboardRouter);
-
-/* ── Admin ── */
-app.use("/api/internal/marketplace", deliveryHealthRouter);
-app.use("/api/admin/delivery", adminDeliveryRouter);
-app.use("/api/admin",          adminRouter);
-
-/* ── Marketplace products ── */
-app.use("/api/products",     marketRouter);
-app.use("/api/shop",         marketDetailRouter);
-app.use("/api/cart",         cartRouter);
-app.use("/api/addproduct",   addproductRouter);
-app.use("/api/addproduct",   editproductRouter);
-app.use("/api/product",      productDetailRouter);
-app.use("/api/promoteplans", promotePlansRouter);
-
-/* ── Public Seller Storefront ── */
-app.use("/api/sellers",      publicSellerRouter);
-app.use("/api/stores",       publicSellerRouter);
-
-/* ── Users ── */
-app.use("/api/users",        userRouter);
-app.use("/api/edit-profile", editProfileRouter);
-
-/* ── Messaging ── */
 app.use("/api/messages/upload", uploadLimiter);
-app.use("/api/messages",        messagesRouter);
-app.use("/api/conversations",   conversationsRouter);
 
-/* ── Platform ── */
-app.use("/api/search",          searchRouter);
-app.use("/api/homepage",        homepageRouter);
-app.use("/api/notifications",   notificationsRouter);
-app.use("/api/v1/wallets",      walletRoutes);
-app.use("/api/p2p",             p2pRouter);
-app.use("/api/verification",    verificationRouter);
-app.use("/api/coupons",         couponsRouter);
-app.use("/api/spinwheel",       spinwheelRouter);
-app.use("/api/referrals",       referralRoutes);
-app.use("/api/leaderboard",     leaderboardRoutes);
-app.use("/api/favorites",       favoritesRouter);
-app.use("/api/airtime-coupons", airtimeCouponRoutes);
-app.use("/api/subscription",    subscriptionRouter);
+/* ════════════════ API ROUTES (order matters) ════════════════ */
+const routes = [
+  ["/api/payment",              paymentRouter],
+  ["/api/checkout/orders",      buyerReceiptRouter],
+  ["/api/checkout",             checkoutRouter],
+  ["/api/auth",                 authRouter],
+  ["/api/auth",                 forgotPasswordRouter],
+  ["/api/auth",                 resetPasswordRouter],
+  ["/api/seller-auth",          sellerAuthRouter],
+  ["/api/seller-onboarding",    sellerOnboardingRouter],
+  ["/api/seller/orders",        sellerOrderRouter],
+  ["/api/seller/products",      sellerProductRouter],
+  ["/api/seller/payout",        sellerPayoutRouter],
+  ["/api/seller/settings",      sellerSettingsRouter],
+  ["/api/seller/notifications", sellerNotificationsRouter],
+  ["/api/seller",               sellerProfileRouter],
+  ["/api/seller-dashboard",     sellerDashboardRouter],
+  ["/api/internal/marketplace", deliveryHealthRouter],
+  ["/api/admin/delivery",       adminDeliveryRouter],
+  ["/api/admin",                adminRouter],
+  ["/api/products",             marketRouter],
+  ["/api/shop",                 marketDetailRouter],
+  ["/api/cart",                 cartRouter],
+  ["/api/addproduct",           addProductRouter],
+  ["/api/addproduct",           editProductRouter],
+  ["/api/product",              productDetailRouter],
+  ["/api/promoteplans",         promotePlansRouter],
+  ["/api/sellers",              publicSellerRouter],
+  ["/api/stores",               publicSellerRouter],
+  ["/api/users",                userRouter],
+  ["/api/edit-profile",         editProfileRouter],
+  ["/api/messages",             messagesRouter],
+  ["/api/conversations",        conversationsRouter],
+  ["/api/search",               searchRouter],
+  ["/api/homepage",             homepageRouter],
+  ["/api/notifications",        notificationsRouter],
+  ["/api/v1/wallets",           walletRouter],
+  ["/api/p2p",                  p2pRouter],
+  ["/api/verification",         verificationRouter],
+  ["/api/coupons",              couponsRouter],
+  ["/api/spinwheel",            spinwheelRouter],
+  ["/api/referrals",            referralRouter],
+  ["/api/leaderboard",          leaderboardRouter],
+  ["/api/favorites",            favoritesRouter],
+  ["/api/airtime-coupons",      airtimeCouponRouter],
+  ["/api/subscription",         subscriptionRouter],
+  ["/api/settings",             settingsRouter],
+  ["/api/support",              supportRouter],
+];
 
-/* ── Settings + Support ── */
-app.use("/api/settings", settingsRouter);
-app.use("/api/support",  supportRouter);
+for (const [mountPath, router] of routes) app.use(mountPath, router);
 
-/* ════════════════════════════════════════════════════════════
-   HEALTH CHECK
-════════════════════════════════════════════════════════════ */
+/* ════════════════ HEALTH ════════════════ */
 app.get("/api/health", async (_req, res) => {
-  let dbOk = false, dbLatency = null, dbError = null;
+  let ok = false;
+  let latency = null;
+  let error;
 
   try {
-    const t0       = Date.now();
-    const { rows } = await pool.query("SELECT 1 AS ok");
-    dbLatency      = Date.now() - t0;
-    dbOk           = rows[0]?.ok == 1;
+    const started = Date.now();
+    await pool.query("SELECT 1");
+    latency = Date.now() - started;
+    ok = true;
   } catch (err) {
-    dbError = err.message;
+    console.error("[health] database:", err.message);
+    error = IS_PROD ? "Database unavailable" : err.message;
   }
 
-  return res.status(dbOk ? 200 : 503).json({
-    success   : true,
-    status    : dbOk ? "healthy" : "degraded",
+  res.status(ok ? 200 : 503).json({
+    success   : ok,
+    status    : ok ? "healthy" : "degraded",
     timestamp : new Date().toISOString(),
-    database  : {
-      ok         : dbOk,
-      latency_ms : dbLatency,
-      error      : dbError ?? undefined,
-    },
-    process: {
+    database  : { ok, latency_ms: latency, error },
+    process   : {
       uptime_s  : Math.floor(process.uptime()),
       memory_mb : Math.round(process.memoryUsage().rss / 1_048_576),
       node      : process.version,
     },
-    cache        : { size: _cache.size },
+    cache        : { size: cache.size },
     online_users : getOnlineCount(),
   });
 });
 
-/* ════════════════════════════════════════════════════════════
-   STATIC — feeds + sitemap + robots
-════════════════════════════════════════════════════════════ */
-const PUBLIC_DIR = path.join(__dirname, "public");
+/* ════════════════ FEEDS, SITEMAPS, ROBOTS ════════════════ */
+app.use(googleShoppingRouter); // /google-shopping-feed.xml
+app.use(productSitemapRouter); // /sitemap-products.xml
 
-/* ── Dynamic Google-ranking feeds ── */
-app.use(googleShoppingRouter);  // Serves /google-shopping-feed.xml
-app.use(productSitemapRouter);  // Serves /sitemap-products.xml
-
-/* ── Static sitemap index + robots ── */
-app.get("/sitemap-index.xml", (_req, res) =>
+app.get(["/sitemap.xml", "/sitemap-index.xml"], (_req, res) =>
   res.sendFile(path.join(PUBLIC_DIR, "sitemap-index.xml"))
 );
-app.get("/sitemap.xml", (_req, res) =>
-  res.sendFile(path.join(PUBLIC_DIR, "sitemap-index.xml"))
-);
+
 app.get("/sitemaps/:file", (req, res) => {
-  const safe = path.basename(req.params.file);
-  res.sendFile(path.join(PUBLIC_DIR, "sitemaps", safe), (err) => {
-    if (err)
+  const file = path.basename(req.params.file);
+  res.sendFile(path.join(PUBLIC_DIR, "sitemaps", file), (err) => {
+    if (err && !res.headersSent)
       res.status(404).json({ success: false, message: "Sitemap not found" });
   });
 });
-app.get("/robots.txt", (_req, res) =>
-  res.sendFile(path.join(PUBLIC_DIR, "robots.txt"))
-);
 
-/* ════════════════════════════════════════════════════════════
-   SSR + SPA FALLBACK — production only
-════════════════════════════════════════════════════════════ */
-if (IS_PROD) {
-  const dist = path.join(__dirname, "dist");
+app.get("/robots.txt", (_req, res) => res.sendFile(path.join(PUBLIC_DIR, "robots.txt")));
 
-  app.use(ssrRouter);
-  app.use(sitemapRouter);
-
-  app.use(
-    express.static(dist, {
-      maxAge     : "1d",
-      setHeaders(res, fp) {
-        if (/\.html?$/i.test(fp))
-          res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
-      },
-    })
-  );
-
-  /* API 404 — before SPA catch-all */
-  app.use((req, res, next) => {
-    if (req.path.startsWith("/api/"))
-      return res.status(404).json({
-        success : false,
-        message : `Not found: ${req.method} ${req.path}`,
-      });
-    next();
+/* ════════════════ SSR + SPA (production) ════════════════ */
+const notFound = (req, res) =>
+  res.status(404).json({
+    success : false,
+    message : `Cannot ${req.method} ${req.originalUrl}`,
   });
 
-  /* SPA catch-all — must be last */
-  app.get("*", (_req, res) =>
-    res.sendFile(path.join(dist, "index.html"))
-  );
+if (IS_PROD) {
+  app.use("/api", notFound);
+  app.use(ssrRouter);
+  app.use(sitemapRouter);
+  app.use(express.static(DIST_DIR, {
+    maxAge: "1d",
+    setHeaders(res, filePath) {
+      if (/\.html?$/i.test(filePath))
+        res.setHeader("Cache-Control", "no-cache, no-store, must-revalidate");
+    },
+  }));
+  app.get("*", (_req, res) => res.sendFile(path.join(DIST_DIR, "index.html")));
 }
 
-/* ════════════════════════════════════════════════════════════
-   404 — development only
-════════════════════════════════════════════════════════════ */
-if (!IS_PROD) {
-  app.use((req, res) =>
-    res.status(404).json({
-      success : false,
-      message : `Cannot ${req.method} ${req.originalUrl}`,
-    })
-  );
-}
+app.use(notFound);
 
-/* ════════════════════════════════════════════════════════════
-   GLOBAL ERROR HANDLER
-════════════════════════════════════════════════════════════ */
-// eslint-disable-next-line no-unused-vars
-app.use((err, req, res, _next) => {
+/* ════════════════ ERROR HANDLER ════════════════ */
+const UPLOAD_ERRORS = {
+  LIMIT_FILE_SIZE       : "File too large",
+  LIMIT_FILE_COUNT      : "Too many files",
+  LIMIT_UNEXPECTED_FILE : "Unexpected file field",
+};
+
+const PG_ERRORS = {
+  "23505" : [409, "Duplicate entry"],
+  "23503" : [400, "Referenced record not found"],
+  "23514" : [400, "Constraint violated"],
+  "22P02" : [400, "Invalid input format"],
+  "42P01" : [500, "Table not found — run migrations"],
+  "42703" : [500, "Column not found — run migrations"],
+};
+
+app.use((err, req, res, next) => {
   const reqId = req.requestId ?? "unknown";
   console.error(`🔥 [${reqId}] ${err.message}`);
   if (!IS_PROD) console.error(err.stack);
+  if (res.headersSent) return next(err);
 
-  if (err.code === "LIMIT_FILE_SIZE")
-    return res.status(400).json({ success: false, message: "File too large", reqId });
-  if (err.code === "LIMIT_FILE_COUNT")
-    return res.status(400).json({ success: false, message: "Too many files", reqId });
-  if (err.code === "LIMIT_UNEXPECTED_FILE")
-    return res.status(400).json({ success: false, message: "Unexpected file field", reqId });
+  const send = (status, message) =>
+    res.status(status).json({ success: false, message, reqId });
 
-  if (err.message?.startsWith("CORS"))
-    return res.status(403).json({ success: false, message: err.message, reqId });
+  if (UPLOAD_ERRORS[err.code]) return send(400, UPLOAD_ERRORS[err.code]);
+  if (err.message?.startsWith("CORS")) return send(403, err.message);
+  if (PG_ERRORS[err.code]) return send(...PG_ERRORS[err.code]);
 
-  const PG_ERRORS = {
-    "23505" : [409, "Duplicate entry"],
-    "23503" : [400, "Referenced record not found"],
-    "23514" : [400, "Constraint violated"],
-    "22P02" : [400, "Invalid input format"],
-    "42P01" : [500, "Table not found — run migrations"],
-    "42703" : [500, "Column not found — run migrations"],
-  };
-
-  if (PG_ERRORS[err.code]) {
-    const [status, message] = PG_ERRORS[err.code];
-    return res.status(status).json({ success: false, message, reqId });
-  }
-
-  const status  = err.status ?? err.statusCode ?? 500;
-  const message = IS_PROD && status === 500
-    ? "Internal server error"
-    : (err.message ?? "Internal server error");
-
-  return res.status(status).json({ success: false, message, reqId });
+  const status = err.status ?? err.statusCode ?? 500;
+  return send(status, IS_PROD && status >= 500 ? "Internal server error" : err.message);
 });
 
-/* ════════════════════════════════════════════════════════════
-   GRACEFUL SHUTDOWN
-════════════════════════════════════════════════════════════ */
-let isShuttingDown = false;
+/* ════════════════ SHUTDOWN ════════════════ */
+let shuttingDown = false;
 
-async function shutdown(signal) {
-  if (isShuttingDown) return;
-  isShuttingDown = true;
+function shutdown(reason, exitCode = 0) {
+  if (shuttingDown) return;
+  shuttingDown = true;
+  console.log(`\n[server] ${reason}: shutting down…`);
+  clearInterval(cacheEviction);
 
-  console.log(`\n[server] ${signal} received — shutting down gracefully…`);
-  clearInterval(_cacheEviction);
-
-  const forceExit = setTimeout(() => {
-    console.error("[server] forced exit after 15 s timeout");
+  setTimeout(() => {
+    console.error("[server] forced exit after 15s");
     process.exit(1);
-  }, 15_000);
-  forceExit.unref();
+  }, 15_000).unref();
 
-  server.close(async () => {
-    try   { io.close();       console.log("[server] Socket.IO closed"); }
-    catch { /* already closed */ }
-
-    try   { await pool.end(); console.log("[server] DB pool closed"); }
-    catch { /* already closed */ }
-
-    clearTimeout(forceExit);
-    console.log("[server] clean exit ✓");
-    process.exit(0);
+  // Disconnects sockets and closes the HTTP server.
+  io.close(async () => {
+    try {
+      await pool.end();
+    } catch (err) {
+      console.warn("[server] pool close:", err.message);
+    }
+    process.exit(exitCode);
   });
 }
 
@@ -667,121 +477,82 @@ process.on("SIGTERM", () => shutdown("SIGTERM"));
 process.on("SIGINT",  () => shutdown("SIGINT"));
 
 process.on("unhandledRejection", (reason) => {
-  console.error("[server] ⚠️  Unhandled promise rejection:", reason);
+  console.error("[server] unhandled rejection:", reason);
   if (!IS_PROD) process.exit(1);
 });
 
 process.on("uncaughtException", (err) => {
-  console.error("[server] 💥 Uncaught exception:", err.message);
-  if (!IS_PROD) console.error(err.stack);
-  shutdown("uncaughtException");
+  console.error("[server] uncaught exception:", err.stack || err.message);
+  shutdown("uncaughtException", 1);
 });
 
-/* ════════════════════════════════════════════════════════════
-   START
-════════════════════════════════════════════════════════════ */
-async function start() {
+/* ════════════════ CRON ════════════════ */
+const CRON_JOBS = [
+  ["autoConfirmDeliveries", "0 * * * *",   autoConfirmDeliveries],
+  ["purgeDeletedAccounts",  "0 2 * * *",   purgeDeletedAccounts],
+  ["weeklyNewsletter",      "0 8 * * 1",   sendWeeklyNewsletter],
+  // Calendar days 1, 5, 9 … 29 (not a strict 4-day interval)
+  ["4DayDealNewsletter",    "0 9 */4 * *", send4DayDealNewsletter],
+  ["inactiveUsers",         "0 9 * * *",   processInactiveUsers],
+];
 
-  /* 1 — Verify DB reachability */
+async function startCronJobs() {
+  let cron;
   try {
-    const { rows } = await pool.query("SELECT version()");
-    console.log("✅ CockroachDB connected:", rows[0].version.split(" ")[0]);
-  } catch (err) {
-    console.error("❌ DB connection failed:", err.message);
-    process.exit(1);
+    ({ default: cron } = await import("node-cron"));
+  } catch {
+    console.warn("[cron] node-cron not installed — scheduled jobs disabled.");
+    return;
   }
 
-  /* 2 — Schema initializations */
+  for (const [name, schedule, job] of CRON_JOBS) {
+    cron.schedule(
+      schedule,
+      async () => {
+        console.log(`[cron] running ${name}`);
+        try {
+          await job();
+        } catch (err) {
+          console.error(`[cron] ${name}:`, err.message);
+        }
+      },
+      { timezone: "UTC" }
+    );
+    console.log(`✅ [cron] ${name} → "${schedule}" UTC`);
+  }
+}
+
+/* ════════════════ START ════════════════ */
+async function start() {
+  const { rows } = await pool.query("SELECT version()");
+  console.log("✅ CockroachDB connected:", rows[0].version.split(" ")[0]);
+
   try {
     await initAirtimeSchema();
     console.log("✅ [airtime] schema ready");
   } catch (err) {
-    if (IS_PROD) {
-      console.error("❌ [airtime] schema init failed:", err.message);
-      process.exit(1);
-    } else {
-      console.warn("⚠️  [airtime] schema init failed (non-fatal in dev):", err.message);
-    }
+    console.error("[airtime] schema init failed:", err.message);
+    if (IS_PROD) process.exit(1);
   }
 
-  /* 3 — Marketplace → Loemart Delivery integration */
   try {
     await ensureDeliveryIntegrationSchema();
     startDeliveryIntegrationJob();
   } catch (err) {
-    console.error("[Delivery Integration] Startup initialization failed:", err.message);
-    if (IS_PROD) {
-      process.exit(1);
-    }
+    console.error("[delivery] startup failed:", err.message);
+    if (IS_PROD) process.exit(1);
   }
 
-  /* 4 — Background jobs */
   startListingExpiryJob();
   startCleanupJob();
   initLeaderboardCron();
+  await startCronJobs();
 
-  /* 5 — Cron jobs */
-  await (async () => {
-    let cron;
-    try {
-      ({ default: cron } = await import("node-cron"));
-    } catch {
-      console.warn(
-        "[cron] node-cron not installed — scheduled jobs disabled.\n" +
-        "       Run: npm install node-cron"
-      );
-      return;
-    }
-
-    /* ── Loemart Express — auto-confirm delivered orders (every hour) ── */
-    cron.schedule("0 * * * *", () => {
-      console.log("[cron] Running auto-confirm deliveries…");
-      autoConfirmDeliveries().catch((err) =>
-        console.error("[cron] autoConfirmDeliveries:", err.message)
-      );
-    });
-
-    /* ── Daily account purge — 02:00 UTC ── */
-    cron.schedule("0 2 * * *", () =>
-      purgeDeletedAccounts().catch((err) =>
-        console.error("[cron] purgeDeletedAccounts:", err.message)
-      )
-    );
-
-    /* ── Weekly newsletter — Monday 08:00 UTC ── */
-    cron.schedule("0 8 * * 1", () =>
-      sendWeeklyNewsletter().catch((err) =>
-        console.error("[cron] weeklyNewsletter:", err.message)
-      )
-    );
-
-    /* ── 4-Day Deal Newsletter — Every 4 days at 09:00 UTC ── */
-    cron.schedule("0 9 */4 * *", () => {
-      console.log("[cron] Running 4-day deal newsletter dispatch...");
-      send4DayDealNewsletter().catch((err) =>
-        console.error("[cron] 4DayDealNewsletter:", err.message)
-      );
-    });
-
-    /* ── Inactive user nudges — daily 09:00 UTC ── */
-    cron.schedule("0 9 * * *", () =>
-      processInactiveUsers().catch((err) =>
-        console.error("[cron] inactiveUsers:", err.message)
-      )
-    );
-
-    console.log("✅ [cron] Auto-confirm deliveries → every hour");
-    console.log("✅ [cron] Account purge           → daily    02:00 UTC");
-    console.log("✅ [cron] Weekly newsletter        → Monday   08:00 UTC");
-    console.log("✅ [cron] 4-Day Deal newsletter   → every 4 days 09:00 UTC");
-    console.log("✅ [cron] Inactive users           → daily    09:00 UTC");
-  })();
-
-  /* 6 — Open HTTP server LAST */
-  server.listen(PORT, () => {
-    const env = process.env.NODE_ENV || "development";
-    console.log(`\n🚀 Loemart server  |  port=${PORT}  |  env=${env}`);
-  });
+  server.listen(PORT, () =>
+    console.log(
+      `\n🚀 Loemart server | port=${PORT} | env=${process.env.NODE_ENV || "development"}`
+    )
+  );
 }
 
 start().catch((err) => {
