@@ -9,28 +9,28 @@ import Topbar  from "./adminlayout/Topbar";
 import { css } from "./adminlayout/css";
 
 // ── Pages ─────────────────────────────────────────────────────
-import Overview           from "./SuperAdmin/Overview";
-import Users              from "./SuperAdmin/Users";
-import Admins             from "./SuperAdmin/Admins";
-import Products           from "./SuperAdmin/Products";
-import MarketProducts     from "./SuperAdmin/MarketProducts";
-import Payments           from "./SuperAdmin/Payments";
-import Orders             from "./SuperAdmin/Orders";
-import Withdrawals        from "./SuperAdmin/Withdrawals";
-import Logs               from "./SuperAdmin/Logs";
-import Promotions         from "./SuperAdmin/Promotions";
-import System             from "./SuperAdmin/System";
-import Reports            from "./SuperAdmin/Reports";
-import Verification       from "./SuperAdmin/Verification";
-import VendorVerification from "./SuperAdmin/VendorVerification";
-import Leaderboard        from "./SuperAdmin/Leaderboard";
-import AirtimeCoupons     from "./SuperAdmin/AirtimeCoupons";
-import CouponRedemption   from "./SuperAdmin/CouponRedemption";
-import AdminSubscriptions from "./SuperAdmin/AdminSubscriptions";
-import SupportAdmin       from "./Support";
-import SourceAnalytics    from "./tabs/SourceAnalytics";
-import NewsletterAdmin    from "./SuperAdmin/NewsletterAdmin"; // ← Deal Newsletter
-import SpinWheelAdmin     from "./SuperAdmin/SpinWheelAdmin";  // ← Spin & Win
+import Overview              from "./SuperAdmin/Overview";
+import Users                 from "./SuperAdmin/Users";
+import Admins                from "./SuperAdmin/Admins";
+import Products              from "./SuperAdmin/Products";
+import MarketProducts        from "./SuperAdmin/MarketProducts";
+import Payments              from "./SuperAdmin/Payments";
+import Orders                from "./SuperAdmin/Orders";
+import Withdrawals           from "./SuperAdmin/Withdrawals";
+import Logs                  from "./SuperAdmin/Logs";
+import Promotions            from "./SuperAdmin/Promotions";
+import System                from "./SuperAdmin/System";
+import Reports               from "./SuperAdmin/Reports";
+import Verification          from "./SuperAdmin/Verification";
+import VendorVerification    from "./SuperAdmin/VendorVerification";
+import Leaderboard           from "./SuperAdmin/Leaderboard";
+import AirtimeCoupons        from "./SuperAdmin/AirtimeCoupons";
+import CouponRedemption      from "./SuperAdmin/CouponRedemption";
+import AdminSubscriptions    from "./SuperAdmin/AdminSubscriptions";
+import SupportAdmin          from "./Support";
+import SourceAnalytics       from "./tabs/SourceAnalytics";
+import MarketNewsletterAdmin from "./SuperAdmin/MarketNewsletterAdmin"; // ← Market Deal Newsletter
+import SpinWheelAdmin        from "./SuperAdmin/SpinWheelAdmin";        // ← Spin & Win
 
 // ── Helpers ───────────────────────────────────────────────────
 import { safeFeatures } from "./adminlayout/helpers";
@@ -763,9 +763,16 @@ export default function AdminDashboard() {
       <SourceAnalytics />
     ),
 
-    /* ── Deal Newsletter ── */
+    /* ── Market Deal Newsletter ── */
     newsletter: (
-      <NewsletterAdmin
+      <MarketNewsletterAdmin
+        api={api}
+        confirm={confirm}
+      />
+    ),
+
+    market_newsletter: (
+      <MarketNewsletterAdmin
         api={api}
         confirm={confirm}
       />
