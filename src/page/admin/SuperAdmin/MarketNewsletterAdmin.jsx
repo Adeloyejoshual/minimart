@@ -1,5 +1,5 @@
 // ════════════════════════════════════════════════════════════
-// FILE: src/pages/admin/SuperAdmin/NewsletterAdmin.jsx
+// FILE: src/page/admin/SuperAdmin/MarketNewsletterAdmin.jsx
 // Standalone Newsletter Admin Dashboard
 // Works with or without external `api` or `confirm` props
 // ════════════════════════════════════════════════════════════
@@ -134,7 +134,7 @@ export default function NewsletterAdmin({ api: customApi, confirm: customConfirm
         setStats(data.stats);
       }
     } catch (err) {
-      console.warn("[NewsletterAdmin] stats load error:", err.message);
+      console.warn("[MarketNewsletterAdmin] stats load error:", err.message);
     } finally {
       setLoadingStats(false);
     }
@@ -215,7 +215,7 @@ export default function NewsletterAdmin({ api: customApi, confirm: customConfirm
         try {
           const { data } = await api.post("/market-newsletter/trigger-4day");
           if (data?.success) {
-            setBanner({ type: "success", text: data.message || "4-Day deal batch started!" });
+            setBanner({ type: "success", text: data.message || "Market Newsletter 4-day dispatch started!" });
             setTimeout(() => {
               loadStats();
               loadLogs();
@@ -235,8 +235,8 @@ export default function NewsletterAdmin({ api: customApi, confirm: customConfirm
 
   const handleTriggerWeekly = () => {
     requestConfirmation({
-      title: "Broadcast Weekly Deal Digest?",
-      body: "This will broadcast this week's Pinterest-style digest to ALL eligible subscribers who haven't received it yet this week.",
+      title: "Broadcast Weekly Market Digest?",
+      body: "This will broadcast this week's Market product digest to ALL eligible subscribers who haven't received it yet this week.",
       confirm: "Broadcast Weekly Digest",
       danger: true,
       action: async () => {
@@ -333,10 +333,10 @@ export default function NewsletterAdmin({ api: customApi, confirm: customConfirm
           </div>
           <div>
             <h2 style={{ margin: 0, fontSize: "1.15rem", fontWeight: 700, color: "var(--text, #111827)" }}>
-              Marketplace Deal Newsletter
+              Market Newsletter
             </h2>
             <p style={{ margin: 0, fontSize: "0.8rem", color: "var(--muted, #6b7280)", marginTop: "2px" }}>
-              Automated Pinterest-style deal campaigns powered by Resend &amp; market.products
+              Automated Market product discovery campaigns powered by Resend &amp; market.products
             </p>
           </div>
         </div>
@@ -967,7 +967,7 @@ export default function NewsletterAdmin({ api: customApi, confirm: customConfirm
               }}
             >
               <div style={{ display: "flex", alignItems: "center", gap: "0.5rem", fontWeight: 700, fontSize: "0.88rem", color: "#111827" }}>
-                <FiEye color="#10b981" /> Live Pinterest Newsletter Preview
+                <FiEye color="#10b981" /> Live Market Newsletter Preview
               </div>
               <button
                 onClick={() => setShowPreview(false)}
