@@ -29,6 +29,7 @@ import CouponRedemption      from "./SuperAdmin/CouponRedemption";
 import AdminSubscriptions    from "./SuperAdmin/AdminSubscriptions";
 import SupportAdmin          from "./Support";
 import SourceAnalytics       from "./tabs/SourceAnalytics";
+import NewsletterAdmin       from "./SuperAdmin/NewsletterAdmin";       // Deal Newsletter
 import MarketNewsletterAdmin from "./SuperAdmin/MarketNewsletterAdmin"; // Market Newsletter
 import SpinWheelAdmin        from "./SuperAdmin/SpinWheelAdmin";        // ← Spin & Win
 
@@ -763,9 +764,9 @@ export default function AdminDashboard() {
       <SourceAnalytics />
     ),
 
-    /* ── Market Deal Newsletter ── */
+    /* ── Deal Newsletter ── */
     newsletter: (
-      <MarketNewsletterAdmin
+      <NewsletterAdmin
         api={api}
         confirm={confirm}
       />
