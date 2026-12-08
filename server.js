@@ -95,6 +95,11 @@ import { purgeDeletedAccounts }  from "./crons/purgeDeletedAccounts.js";
 import { processInactiveUsers }  from "./services/inactiveUsers.js";
 import { sendWeeklyNewsletter, send4DayDealNewsletter }
   from "./services/pinterestNewsletter.js";
+import {
+  ensureMarketNewsletterSchema,
+  sendWeeklyMarketNewsletter,
+  send4DayMarketNewsletter,
+} from "./services/marketNewsletter.js";
 import { ensureDeliveryIntegrationSchema, startDeliveryIntegrationJob }
   from "./services/deliveryIntegration.js";
 
@@ -490,10 +495,13 @@ process.on("uncaughtException", (err) => {
 const CRON_JOBS = [
   ["autoConfirmDeliveries", "0 * * * *",   autoConfirmDeliveries],
   ["purgeDeletedAccounts",  "0 2 * * *",   purgeDeletedAccounts],
-  ["weeklyNewsletter",      "0 8 * * 1",   sendWeeklyNewsletter],
-  // Calendar days 1, 5, 9 … 29 (not a strict 4-day interval)
-  ["4DayDealNewsletter",    "0 9 */4 * *", send4DayDealNewsletter],
-  ["inactiveUsers",         "0 9 * * *",   processInactiveUsers],
+  ["weeklyNewsletter",          "0 8 * * 1",   sendWeeklyNewsletter],
+  // Deal Newsletter: calendar days 1, 5, 9 … 29.
+  ["4DayDealNewsletter",        "0 9 */4 * *", send4DayDealNewsletter],
+  // Market Newsletter has its own independent dispatch schedule and log table.
+  ["4DayMarketNewsletter",      "0 10 */4 * *", send4DayMarketNewsletter],
+  ["weeklyMarketNewsletter",    "0 10 * * 1",   sendWeeklyMarketNewsletter],
+  ["inactiveUsers",             "0 9 * * *",   processInactiveUsers],
 ];
 
 async function startCronJobs() {
@@ -526,6 +534,9 @@ async function startCronJobs() {
 async function start() {
   const { rows } = await pool.query("SELECT version()");
   console.log("✅ CockroachDB connected:", rows[0].version.split(" ")[0]);
+
+  await ensureMarketNewsletterSchema();
+  console.log("✅ [market-newsletter] independent dispatch log schema ready");
 
   try {
     await initAirtimeSchema();
