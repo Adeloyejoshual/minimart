@@ -50,11 +50,6 @@ const CFG = Object.freeze({
 /* ─── Market Newsletter schema (independent from Deal Newsletter) ─── */
 export async function ensureMarketNewsletterSchema() {
   await pool.query(
-    `ALTER TABLE public.users
-       ADD COLUMN IF NOT EXISTS market_newsletter_opted_in BOOLEAN NOT NULL DEFAULT FALSE`
-  );
-
-  await pool.query(
     `CREATE TABLE IF NOT EXISTS public.market_newsletter_logs (
        id UUID PRIMARY KEY DEFAULT gen_random_uuid(),
        user_id UUID NOT NULL,
@@ -245,7 +240,7 @@ export async function fetchMarketCategorySections(perCategory = 4, maxCategories
 
 /* ─── Database: Subscribers & Dispatch Logs ───────────────── */
 const ELIGIBLE_USER = `
-  u.market_newsletter_opted_in = TRUE
+  u.newsletter_opted_in = TRUE
   AND u.email_verified = TRUE
   AND u.status NOT IN ('banned', 'deleted', 'flagged')`;
 
