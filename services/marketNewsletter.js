@@ -41,7 +41,7 @@ const CFG = Object.freeze({
   SEND_GAP_MS: toInt(process.env.MARKET_NL_SEND_GAP_MS, 600),
   MAX_RETRIES: 2,
   RETRY_DELAY_MS: 800,
-  DRY_RUN: process.env.MARKET_NL_DRY_RUN === "true",
+  DRY_RUN: process.env.MARKET_NL_DRY_RUN === "true" || process.env.NODE_ENV !== "production",
   UNSUBSCRIBE_URL: `${FRONTEND_URL}/settings/notifications`,
   USERS_TABLE: "public.users",
   LOGS_TABLE: "public.market_newsletter_logs",
