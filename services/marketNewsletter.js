@@ -6,6 +6,15 @@
 // Sources products using FULL_PRODUCT_SELECT & PUBLIC_CONDITIONS
 // synced directly with routes/market/helpers.js & getproducts.js.
 //
+// Discounts:
+//   Products that carry a compare-at / original price (or a stored
+//   discount percentage) render a "% OFF" badge, a struck-through
+//   original price, and the amount saved.
+//   FULL_PRODUCT_SELECT already returns `p.*`, so no query change is
+//   needed — just make sure market.products has one of the compare
+//   price columns below, or set MARKET_COMPARE_PRICE_FIELD to your
+//   own column name(s) (comma-separated, first match wins).
+//
 // Exports:
 //   sendMarketNewsletter({ weekly })     Main dispatch logic
 //   sendWeeklyMarketNewsletter()         Cron/admin alias (weekly digest)
@@ -34,6 +43,21 @@ const BRAND = process.env.EMAIL_BRAND || "Loemart";
 const SUPPORT = process.env.EMAIL_SUPPORT || "support@loemart.com";
 const FRONTEND_URL = (process.env.FRONTEND_URL || "https://loemart.com").replace(/\/$/, "");
 const PLACEHOLDER = `${FRONTEND_URL}/placeholder.png`;
+
+/**
+ * Candidate columns on market.products that hold the pre-discount price.
+ * Override with MARKET_COMPARE_PRICE_FIELD="my_column,another_column".
+ */
+const COMPARE_PRICE_FIELDS = (
+  process.env.MARKET_COMPARE_PRICE_FIELD ||
+  "compare_at_price,original_price,regular_price,old_price,list_price,was_price,mrp"
+)
+  .split(",")
+  .map((s) => s.trim())
+  .filter(Boolean);
+
+/** Candidate columns holding a pre-computed discount percentage. */
+const DISCOUNT_PERCENT_FIELDS = ["discount_percent", "discount_percentage"];
 
 const CFG = Object.freeze({
   BATCH_SIZE: toInt(process.env.MARKET_NL_BATCH_SIZE, 50) || 50,
@@ -88,7 +112,11 @@ const priceFormatter = new Intl.NumberFormat("en-NG", {
   currency: "NGN",
   maximumFractionDigits: 0,
 });
-const formatPrice = (n) => priceFormatter.format(Number(n ?? 0));
+
+const formatPrice = (n) => {
+  const amount = Number(n);
+  return Number.isFinite(amount) ? priceFormatter.format(amount) : "";
+};
 
 const escHtml = (str) =>
   String(str ?? "")
@@ -99,6 +127,24 @@ const escHtml = (str) =>
     .replace(/'/g, "&#39;");
 
 const getFirstName = (name) => String(name ?? "").trim().split(/\s+/)[0];
+
+/** First finite, positive number from a list of candidates (null if none). */
+function positiveMoney(...values) {
+  for (const value of values) {
+    if (value === null || value === undefined || value === "") continue;
+    const amount = Number(value);
+    if (Number.isFinite(amount) && amount > 0) return amount;
+  }
+  return null;
+}
+
+/** Positive integer (0 when missing/invalid). */
+function positiveInt(value) {
+  const n = Number(value);
+  return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
+}
+
+const roundMoney = (n) => Math.round(n * 100) / 100;
 
 const productUrl = (p) => `${FRONTEND_URL}/shop/${encodeURIComponent(p.slug || p.id)}`;
 
@@ -160,17 +206,59 @@ function extractImage(p) {
   return `${FRONTEND_URL}/${String(src).replace(/^\/+/, "")}`;
 }
 
+/**
+ * Normalizes a DB row into the shape the email template expects,
+ * deriving discount amount + percentage from the compare-at price
+ * (or a stored discount percentage when no compare price exists).
+ */
 function normalizeProduct(p) {
+  const price = positiveMoney(p.price) ?? 0;
+
+  const comparePrice = positiveMoney(...COMPARE_PRICE_FIELDS.map((field) => p[field]));
+  const storedPercent = positiveInt(
+    DISCOUNT_PERCENT_FIELDS.map((field) => p[field]).find((v) => v !== undefined && v !== null)
+  );
+
+  const hasPriceDrop = comparePrice !== null && price > 0 && comparePrice > price;
+  const discountAmount = hasPriceDrop ? roundMoney(comparePrice - price) : 0;
+  const derivedPercent = hasPriceDrop
+    ? Math.round((discountAmount / comparePrice) * 100)
+    : 0;
+
+  // Prefer the value derived from real prices; fall back to a stored percentage.
+  const discountPercent =
+    derivedPercent >= 1
+      ? Math.min(derivedPercent, 99)
+      : storedPercent >= 1 && storedPercent <= 99
+        ? storedPercent
+        : 0;
+
   return {
     id: p.id,
     title: p.name || p.title || "Untitled Product",
-    price: Number(p.price || 0),
+    price,
+    // Only present when there is a genuine price drop to strike through.
+    originalPrice: hasPriceDrop && derivedPercent >= 1 ? comparePrice : null,
+    discountAmount: hasPriceDrop && derivedPercent >= 1 ? discountAmount : 0,
+    discountPercent,
+    hasDiscount: discountPercent >= 1,
     slug: p.slug || String(p.id),
     category: (p.category || "Featured").trim(),
     image: extractImage(p),
     isPriority: Boolean(p.is_sponsored || p.is_featured),
   };
 }
+
+const collectProducts = (products = [], sections = []) => [
+  ...(Array.isArray(products) ? products : []),
+  ...(Array.isArray(sections) ? sections : []).flatMap((s) => s?.products ?? []),
+];
+
+const maxDiscountPercent = (products, sections) =>
+  collectProducts(products, sections).reduce(
+    (max, p) => Math.max(max, Number(p?.discountPercent) || 0),
+    0
+  );
 
 /* ─── Database: Products (Synced with getproducts.js) ─────── */
 const BASE_CONDITIONS = [
@@ -298,14 +386,35 @@ async function logSend(userId, weekKey, status, errorMsg = null) {
 
 /* ─── Email Template (Table-Based, Email-Client Compatible) ─ */
 function pinBody(p, { height, radius, titleSize, priceSize }) {
+  const wasSize = Math.max(11, priceSize - 3);
+
+  const currentPrice =
+    p.price > 0
+      ? `<span style="font-size:${priceSize}px;font-weight:900;color:#111827;">${formatPrice(p.price)}</span>`
+      : `<span style="font-size:${priceSize}px;font-weight:900;color:#6b7280;">See price</span>`;
+
+  // Struck-through original price — only when we have a real price drop.
+  const originalPrice = p.originalPrice
+    ? `<span style="margin-left:6px;font-size:${wasSize}px;font-weight:600;color:#9ca3af;text-decoration:line-through;">${formatPrice(p.originalPrice)}</span>`
+    : "";
+
+  const discountBadge = p.hasDiscount
+    ? `<span style="display:inline-block;margin-left:6px;padding:3px 8px;background:#dcfce7;border-radius:999px;color:#15803d;font-size:10px;font-weight:800;white-space:nowrap;">${p.discountPercent}% OFF</span>`
+    : "";
+
+  const savings = p.discountAmount > 0
+    ? `<p style="margin:3px 0 4px;font-size:11px;font-weight:700;color:#15803d;">You save ${formatPrice(p.discountAmount)}</p>`
+    : "";
+
   return `
     <a href="${productUrl(p)}" style="text-decoration:none;display:block;">
       <img src="${escHtml(p.image)}" alt="${escHtml(p.title)}" width="100%" height="${height}"
            style="display:block;width:100%;height:${height}px;object-fit:cover;border-radius:${radius}px;background:#f3f4f6;" />
       <div style="padding:8px 4px 0;">
         <p style="margin:0 0 4px;font-size:${titleSize}px;font-weight:700;color:#111827;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(p.title)}</p>
-        <span style="font-size:${priceSize}px;font-weight:900;color:#111827;">${formatPrice(p.price)}</span>
-        <span style="font-size:11px;color:#6b7280;"> &nbsp;•&nbsp; ${escHtml(p.category)}</span>
+        <p style="margin:0 0 3px;line-height:1.5;">${currentPrice}${originalPrice}${discountBadge}</p>
+        ${savings}
+        <span style="font-size:11px;color:#6b7280;">${escHtml(p.category)}</span>
       </div>
     </a>`;
 }
@@ -342,6 +451,11 @@ export function buildMarketNewsletterHtml(subscriber = {}, products = [], sectio
   const browseUrl = `${FRONTEND_URL}/browse`;
   const linkStyle = "color:#6b7280;text-decoration:underline;";
 
+  const topDiscount = maxDiscountPercent(products, sections);
+  const intro = topDiscount > 0
+    ? `Discover trending products and top deals from ${brand} — with savings of up to <strong style="color:#15803d;">${topDiscount}% off</strong> right now.`
+    : `Discover trending products and top deals from ${brand}.`;
+
   return `<!DOCTYPE html>
 <html><head>
 <meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/>
@@ -358,7 +472,7 @@ export function buildMarketNewsletterHtml(subscriber = {}, products = [], sectio
   <!-- Greeting -->
   <tr><td style="padding:24px 20px 6px;">
     <h1 style="margin:0;font-size:26px;font-weight:900;color:#111827;line-height:1.2;">${firstName}, here are fresh picks for you ✨</h1>
-    <p style="margin:8px 0 0;font-size:14px;color:#6b7280;line-height:1.5;">Discover trending products and top deals from ${brand}.</p>
+    <p style="margin:8px 0 0;font-size:14px;color:#6b7280;line-height:1.5;">${intro}</p>
   </td></tr>
 
   <!-- Hero Spotlight -->
@@ -395,8 +509,11 @@ export function buildMarketNewsletterHtml(subscriber = {}, products = [], sectio
 }
 
 /* ─── Sending Logic with Resend ───────────────────────────── */
-const buildSubject = (name) =>
-  `${getFirstName(name) || "Hey"}, fresh market deals just dropped on ${BRAND} ✨`;
+const buildSubject = (name, topDiscount = 0) => {
+  const first = getFirstName(name) || "Hey";
+  const offer = topDiscount > 0 ? ` — up to ${topDiscount}% off` : "";
+  return `${first}, fresh market deals just dropped on ${BRAND}${offer} ✨`;
+};
 
 async function sendEmail(resend, { to, subject, html }) {
   let lastError;
@@ -450,10 +567,11 @@ export async function sendMarketNewsletter({ weekly = false } = {}) {
   const products = await fetchMarketTopProducts(7);
   if (products.length < 3) return summary({ total, error: "Not enough active products in DB" });
   const sections = await loadSections();
+  const topDiscount = maxDiscountPercent(products, sections);
 
   if (CFG.DRY_RUN) {
     console.log(`[market-newsletter] Dry run enabled. Would dispatch to ${total} subscribers.`);
-    return summary({ total, dryRun: true });
+    return summary({ total, dryRun: true, topDiscount });
   }
 
   let sent = 0;
@@ -462,7 +580,7 @@ export async function sendMarketNewsletter({ weekly = false } = {}) {
   for (const [index, subscriber] of subscribers.entries()) {
     const result = await sendEmail(resend, {
       to: subscriber.email,
-      subject: buildSubject(subscriber.name),
+      subject: buildSubject(subscriber.name, topDiscount),
       html: buildMarketNewsletterHtml(subscriber, products, sections),
     });
 
@@ -478,7 +596,7 @@ export async function sendMarketNewsletter({ weekly = false } = {}) {
     await sleep(isBatchEnd ? CFG.BATCH_DELAY_MS : CFG.SEND_GAP_MS);
   }
 
-  const result = summary({ total, sent, failed });
+  const result = summary({ total, sent, failed, topDiscount });
   console.log("[market-newsletter] Batch dispatch complete:", result);
   return result;
 }
@@ -493,6 +611,7 @@ export async function sendTestMarketNewsletter(targetEmail = "adeloyejoshua2020@
 
   const subscriber = { name: "Adeloye", email: targetEmail };
   const sections = await loadSections();
+  const topDiscount = maxDiscountPercent(products, sections);
   const html = buildMarketNewsletterHtml(subscriber, products, sections);
   const resend = getClient();
 
@@ -502,11 +621,18 @@ export async function sendTestMarketNewsletter(targetEmail = "adeloyejoshua2020@
 
   const result = await sendEmail(resend, {
     to: targetEmail,
-    subject: `${buildSubject(subscriber.name)} [TEST]`,
+    subject: `${buildSubject(subscriber.name, topDiscount)} [TEST]`,
     html,
   });
 
   return result.ok
-    ? { success: true, targetEmail, productsCount: products.length, resendId: result.id }
+    ? {
+        success: true,
+        targetEmail,
+        productsCount: products.length,
+        discountedCount: collectProducts(products, sections).filter((p) => p.hasDiscount).length,
+        topDiscount,
+        resendId: result.id,
+      }
     : { success: false, error: result.error };
 }
