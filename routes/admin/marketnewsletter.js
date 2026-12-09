@@ -11,11 +11,13 @@ import {
   sendTestMarketNewsletter,
   send4DayMarketNewsletter,
   sendWeeklyMarketNewsletter,
+  MIN_NEWSLETTER_PRODUCTS,
 } from "../../services/marketNewsletter.js";
 
 const router = express.Router();
 
 const emailPattern = /^[^\s@]+@[^\s@]+\.[^\s@]+$/;
+
 const runInBackground = (label, task) => {
   Promise.resolve()
     .then(task)
@@ -113,6 +115,7 @@ router.post("/test", async (req, res) => {
 
 router.post("/trigger-4day", async (req, res) => {
   runInBackground("4-day dispatch", send4DayMarketNewsletter);
+
   await pool.query(
     `INSERT INTO admin_logs (admin_id, action, target_type, details)
      VALUES ($1, 'trigger_4day_market_newsletter', 'market_newsletter', 'Started Market Newsletter 4-day batch')`,
@@ -127,6 +130,7 @@ router.post("/trigger-4day", async (req, res) => {
 
 router.post("/trigger-weekly", async (req, res) => {
   runInBackground("weekly dispatch", sendWeeklyMarketNewsletter);
+
   await pool.query(
     `INSERT INTO admin_logs (admin_id, action, target_type, details)
      VALUES ($1, 'trigger_weekly_market_newsletter', 'market_newsletter', 'Started Market Newsletter weekly digest')`,
@@ -145,8 +149,13 @@ router.get("/preview", async (_req, res) => {
       fetchMarketTopProducts(7),
       fetchMarketCategorySections(),
     ]);
-    if (!products.length) {
-      return res.status(404).json({ success: false, error: "No active Market products are available for the preview." });
+
+    // Same threshold the real dispatch uses, so the preview reflects reality.
+    if (products.length < MIN_NEWSLETTER_PRODUCTS) {
+      return res.status(404).json({
+        success: false,
+        error: `At least ${MIN_NEWSLETTER_PRODUCTS} active Market products are needed for the preview.`,
+      });
     }
 
     const html = buildMarketNewsletterHtml({ name: "there" }, products, sections);
