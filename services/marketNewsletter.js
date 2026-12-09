@@ -3,26 +3,18 @@
 // ════════════════════════════════════════════════════════════
 //
 // Pinterest/Marketplace style email newsletter, powered by Resend.
-// Sources products using FULL_PRODUCT_SELECT & PUBLIC_CONDITIONS
-// synced directly with routes/market/helpers.js & getproducts.js.
-//
-// Discounts:
-//   Products that carry a compare-at / original price (or a stored
-//   discount percentage) render a "% OFF" badge, a struck-through
-//   original price, and the amount saved.
-//   FULL_PRODUCT_SELECT already returns `p.*`, so no query change is
-//   needed — just make sure market.products has one of the compare
-//   price columns below, or set MARKET_COMPARE_PRICE_FIELD to your
-//   own column name(s) (comma-separated, first match wins).
+// + Discount % / savings display
+// + Gmail Promotions annotations for inbox image carousel
+//   (like Pinterest screenshot)
 //
 // Exports:
-//   sendMarketNewsletter({ weekly })     Main dispatch logic
-//   sendWeeklyMarketNewsletter()         Cron/admin alias (weekly digest)
-//   send4DayMarketNewsletter()           Cron/admin alias (4-day cooldown batch)
-//   sendTestMarketNewsletter(email)      Instant test email to target inbox
-//   buildMarketNewsletterHtml()          HTML email template builder
-//   fetchMarketTopProducts(limit)        Query top & sponsored products
-//   fetchMarketCategorySections()        Query top selling category pins
+//   sendMarketNewsletter({ weekly })
+//   sendWeeklyMarketNewsletter()
+//   send4DayMarketNewsletter()
+//   sendTestMarketNewsletter(email)
+//   buildMarketNewsletterHtml()
+//   fetchMarketTopProducts(limit)
+//   fetchMarketCategorySections()
 // ════════════════════════════════════════════════════════════
 
 import { Resend } from "resend";
@@ -43,20 +35,16 @@ const BRAND = process.env.EMAIL_BRAND || "Loemart";
 const SUPPORT = process.env.EMAIL_SUPPORT || "support@loemart.com";
 const FRONTEND_URL = (process.env.FRONTEND_URL || "https://loemart.com").replace(/\/$/, "");
 const PLACEHOLDER = `${FRONTEND_URL}/placeholder.png`;
+const LOGO_URL = process.env.EMAIL_LOGO_URL || `${FRONTEND_URL}/logo.png`;
 
-/**
- * Candidate columns on market.products that hold the pre-discount price.
- * Override with MARKET_COMPARE_PRICE_FIELD="my_column,another_column".
- */
+// How many product images to expose to Gmail carousel (max 10, 6-8 is ideal)
+const PROMO_IMAGE_COUNT = Math.min(toInt(process.env.MARKET_NL_PROMO_IMAGES, 8) || 8, 10);
+
 const COMPARE_PRICE_FIELDS = (
   process.env.MARKET_COMPARE_PRICE_FIELD ||
   "compare_at_price,original_price,regular_price,old_price,list_price,was_price,mrp"
-)
-  .split(",")
-  .map((s) => s.trim())
-  .filter(Boolean);
+).split(",").map((s) => s.trim()).filter(Boolean);
 
-/** Candidate columns holding a pre-computed discount percentage. */
 const DISCOUNT_PERCENT_FIELDS = ["discount_percent", "discount_percentage"];
 
 const CFG = Object.freeze({
@@ -71,7 +59,7 @@ const CFG = Object.freeze({
   LOGS_TABLE: "public.market_newsletter_logs",
 });
 
-/* ─── Market Newsletter schema (independent from Deal Newsletter) ─── */
+/* ─── Schema ──────────────────────────────────────────────── */
 export async function ensureMarketNewsletterSchema() {
   await pool.query(
     `CREATE TABLE IF NOT EXISTS public.market_newsletter_logs (
@@ -84,35 +72,30 @@ export async function ensureMarketNewsletterSchema() {
        UNIQUE (user_id, week_key)
      )`
   );
-
   await pool.query(
     `CREATE INDEX IF NOT EXISTS idx_market_newsletter_logs_sent_at
        ON public.market_newsletter_logs (sent_at DESC)`
   );
 }
 
-/* ─── Resend Client (Lazy Singleton) ──────────────────────── */
+/* ─── Resend Client ───────────────────────────────────────── */
 let resendClient = null;
-
 function getClient() {
   if (resendClient) return resendClient;
   if (!process.env.RESEND_API_KEY) {
-    console.warn("[market-newsletter] ⚠️ RESEND_API_KEY is not set in environment variables");
+    console.warn("[market-newsletter] ⚠️ RESEND_API_KEY is not set");
     return null;
   }
   resendClient = new Resend(process.env.RESEND_API_KEY);
   return resendClient;
 }
 
-/* ─── Utility Helpers ─────────────────────────────────────── */
+/* ─── Utils ───────────────────────────────────────────────── */
 const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const priceFormatter = new Intl.NumberFormat("en-NG", {
-  style: "currency",
-  currency: "NGN",
-  maximumFractionDigits: 0,
+  style: "currency", currency: "NGN", maximumFractionDigits: 0,
 });
-
 const formatPrice = (n) => {
   const amount = Number(n);
   return Number.isFinite(amount) ? priceFormatter.format(amount) : "";
@@ -120,15 +103,12 @@ const formatPrice = (n) => {
 
 const escHtml = (str) =>
   String(str ?? "")
-    .replace(/&/g, "&amp;")
-    .replace(/</g, "&lt;")
-    .replace(/>/g, "&gt;")
-    .replace(/"/g, "&quot;")
+    .replace(/&/g, "&amp;").replace(/</g, "&lt;")
+    .replace(/>/g, "&gt;").replace(/"/g, "&quot;")
     .replace(/'/g, "&#39;");
 
 const getFirstName = (name) => String(name ?? "").trim().split(/\s+/)[0];
 
-/** First finite, positive number from a list of candidates (null if none). */
 function positiveMoney(...values) {
   for (const value of values) {
     if (value === null || value === undefined || value === "") continue;
@@ -137,15 +117,11 @@ function positiveMoney(...values) {
   }
   return null;
 }
-
-/** Positive integer (0 when missing/invalid). */
 function positiveInt(value) {
   const n = Number(value);
   return Number.isFinite(n) && n > 0 ? Math.round(n) : 0;
 }
-
 const roundMoney = (n) => Math.round(n * 100) / 100;
-
 const productUrl = (p) => `${FRONTEND_URL}/shop/${encodeURIComponent(p.slug || p.id)}`;
 
 function getWeekKey(now = new Date()) {
@@ -153,7 +129,6 @@ function getWeekKey(now = new Date()) {
   const week = Math.ceil(((now - jan1) / 86_400_000 + jan1.getDay() + 1) / 7);
   return `${now.getFullYear()}-W${String(week).padStart(2, "0")}`;
 }
-
 function shuffle(items) {
   const copy = [...items];
   for (let i = copy.length - 1; i > 0; i--) {
@@ -162,8 +137,6 @@ function shuffle(items) {
   }
   return copy;
 }
-
-/** Parses arrays, JSON-encoded database arrays, or PostgreSQL text arrays */
 function toArray(value) {
   if (Array.isArray(value)) return value;
   if (!value) return [];
@@ -174,70 +147,44 @@ function toArray(value) {
       return Array.isArray(parsed) ? parsed : [parsed];
     } catch {
       if (value.startsWith("{") && value.endsWith("}")) {
-        return value
-          .slice(1, -1)
-          .split(",")
-          .map((s) => s.replace(/^"|"$/g, "").trim())
-          .filter(Boolean);
+        return value.slice(1, -1).split(",")
+          .map((s) => s.replace(/^"|"$/g, "").trim()).filter(Boolean);
       }
       return [value];
     }
   }
   return [];
 }
-
-/** Resolves highest quality product image */
 function extractImage(p) {
   const imagesArr = toArray(p.images);
   const first = imagesArr[0];
   const variant = toArray(p.variants)[0];
-
   const src =
-    p.image_url ||
-    p.main_image ||
-    p.thumbnail_url ||
+    p.image_url || p.main_image || p.thumbnail_url ||
     (typeof first === "string" ? first : first?.url || first?.src || first?.image_url) ||
-    variant?.image_url ||
-    variant?.image ||
-    variant?.url;
-
+    variant?.image_url || variant?.image || variant?.url;
   if (!src) return PLACEHOLDER;
   if (/^https?:\/\//i.test(src)) return src;
   return `${FRONTEND_URL}/${String(src).replace(/^\/+/, "")}`;
 }
 
-/**
- * Normalizes a DB row into the shape the email template expects,
- * deriving discount amount + percentage from the compare-at price
- * (or a stored discount percentage when no compare price exists).
- */
 function normalizeProduct(p) {
   const price = positiveMoney(p.price) ?? 0;
-
-  const comparePrice = positiveMoney(...COMPARE_PRICE_FIELDS.map((field) => p[field]));
+  const comparePrice = positiveMoney(...COMPARE_PRICE_FIELDS.map((f) => p[f]));
   const storedPercent = positiveInt(
-    DISCOUNT_PERCENT_FIELDS.map((field) => p[field]).find((v) => v !== undefined && v !== null)
+    DISCOUNT_PERCENT_FIELDS.map((f) => p[f]).find((v) => v !== undefined && v !== null)
   );
-
   const hasPriceDrop = comparePrice !== null && price > 0 && comparePrice > price;
   const discountAmount = hasPriceDrop ? roundMoney(comparePrice - price) : 0;
-  const derivedPercent = hasPriceDrop
-    ? Math.round((discountAmount / comparePrice) * 100)
-    : 0;
-
-  // Prefer the value derived from real prices; fall back to a stored percentage.
+  const derivedPercent = hasPriceDrop ? Math.round((discountAmount / comparePrice) * 100) : 0;
   const discountPercent =
-    derivedPercent >= 1
-      ? Math.min(derivedPercent, 99)
-      : storedPercent >= 1 && storedPercent <= 99
-        ? storedPercent
-        : 0;
+    derivedPercent >= 1 ? Math.min(derivedPercent, 99)
+    : storedPercent >= 1 && storedPercent <= 99 ? storedPercent : 0;
 
   return {
     id: p.id,
     title: p.name || p.title || "Untitled Product",
     price,
-    // Only present when there is a genuine price drop to strike through.
     originalPrice: hasPriceDrop && derivedPercent >= 1 ? comparePrice : null,
     discountAmount: hasPriceDrop && derivedPercent >= 1 ? discountAmount : 0,
     discountPercent,
@@ -253,26 +200,72 @@ const collectProducts = (products = [], sections = []) => [
   ...(Array.isArray(products) ? products : []),
   ...(Array.isArray(sections) ? sections : []).flatMap((s) => s?.products ?? []),
 ];
-
 const maxDiscountPercent = (products, sections) =>
-  collectProducts(products, sections).reduce(
-    (max, p) => Math.max(max, Number(p?.discountPercent) || 0),
-    0
-  );
+  collectProducts(products, sections).reduce((m, p) => Math.max(m, Number(p?.discountPercent) || 0), 0);
 
-/* ─── Database: Products (Synced with getproducts.js) ─────── */
+/* ─── Gmail Promo Carousel Helpers ────────────────────────── */
+// Only public https images work. Gmail proxy cannot fetch relative,
+// http, auth-protected, or expiring signed R2 URLs.
+function getPromoImages(products = [], sections = [], max = PROMO_IMAGE_COUNT) {
+  const all = collectProducts(products, sections);
+  const seen = new Set();
+  const out = [];
+  for (const p of all) {
+    const img = p?.image;
+    if (!img || typeof img !== "string") continue;
+    if (!/^https:\/\//i.test(img)) continue;
+    if (img === PLACEHOLDER) continue; // don't fill carousel with placeholders
+    if (seen.has(img)) continue;
+    seen.add(img);
+    out.push({ image: img, title: p.title });
+    if (out.length >= max) break;
+  }
+  if (!out.length && /^https:\/\//i.test(PLACEHOLDER)) {
+    out.push({ image: PLACEHOLDER, title: BRAND });
+  }
+  return out;
+}
+
+function buildGmailAnnotationsScript(promoItems, topDiscount) {
+  if (!promoItems.length) return "";
+  const now = new Date();
+  const ends = new Date(now.getTime() + 7 * 24 * 3600 * 1000);
+  const annotations = [
+    { "@context": "http://schema.org/", "@type": "Organization", "logo": LOGO_URL },
+    {
+      "@context": "http://schema.org/",
+      "@type": "DiscountOffer",
+      "description": topDiscount > 0
+        ? `Up to ${topDiscount}% off top market picks`
+        : `Fresh market picks on ${BRAND}`,
+      "availabilityStarts": now.toISOString(),
+      "availabilityEnds": ends.toISOString(),
+    },
+    // One PromotionCard per carousel image — this is what Pinterest does
+    ...promoItems.map((item) => ({
+      "@context": "http://schema.org/",
+      "@type": "PromotionCard",
+      "image": item.image,
+    })),
+  ];
+  return `<script type="application/ld+json">${JSON.stringify(annotations)}<\/script>`;
+}
+
+function buildPreheader(products, topDiscount) {
+  const names = (products || []).slice(0, 3).map((p) => p.title).filter(Boolean).join(" • ");
+  const deal = topDiscount > 0 ? `Up to ${topDiscount}% off: ` : `Fresh picks: `;
+  return `${deal}${names}`.slice(0, 140);
+}
+
+/* ─── Database: Products ─────────────────────────────────── */
 const BASE_CONDITIONS = [
   "p.deleted_at IS NULL",
   "p.status != 'deleted'",
   ...(Array.isArray(PUBLIC_CONDITIONS) ? PUBLIC_CONDITIONS : []),
 ];
 const BASE_WHERE = BASE_CONDITIONS.join(" AND ");
+const PRODUCT_SELECT_SQL = FULL_PRODUCT_SELECT || `SELECT p.* FROM market.products p`;
 
-const PRODUCT_SELECT_SQL =
-  FULL_PRODUCT_SELECT ||
-  `SELECT p.* FROM market.products p`;
-
-/** Fetches featured/sponsored items on top, mixes rotating trending products */
 export async function fetchMarketTopProducts(limit = 7) {
   const { rows } = await pool.query(
     `${PRODUCT_SELECT_SQL}
@@ -286,130 +279,93 @@ export async function fetchMarketTopProducts(limit = 7) {
      LIMIT $1`,
     [Math.max(limit * 3, 30)]
   );
-
   const products = rows.map(normalizeProduct);
   const priority = products.filter((p) => p.isPriority);
   const others = products.filter((p) => !p.isPriority);
   return [...priority, ...shuffle(others)].slice(0, limit);
 }
 
-/** Fetches top-selling categories, each with their best items */
 export async function fetchMarketCategorySections(perCategory = 4, maxCategories = 2) {
   const { rows } = await pool.query(
     `SELECT TRIM(p.category) AS category
      FROM market.products p
      WHERE ${BASE_WHERE}
-       AND p.category IS NOT NULL
-       AND TRIM(p.category) != ''
+       AND p.category IS NOT NULL AND TRIM(p.category) != ''
      GROUP BY TRIM(p.category)
      ORDER BY SUM(COALESCE(p.sold_count, 0)) DESC, COUNT(*) DESC
      LIMIT $1`,
     [maxCategories]
   );
-
   const sections = await Promise.all(
     rows.map(async ({ category }) => {
       const result = await pool.query(
         `${PRODUCT_SELECT_SQL}
-         WHERE ${BASE_WHERE}
-           AND LOWER(TRIM(p.category)) = LOWER($1)
-         ORDER BY p.is_featured DESC NULLS LAST,
-                  p.sold_count  DESC NULLS LAST,
-                  p.created_at  DESC
+         WHERE ${BASE_WHERE} AND LOWER(TRIM(p.category)) = LOWER($1)
+         ORDER BY p.is_featured DESC NULLS LAST, p.sold_count DESC NULLS LAST, p.created_at DESC
          LIMIT $2`,
         [category, perCategory]
       );
       return { category, products: result.rows.map(normalizeProduct) };
     })
   );
-
   return sections.filter((s) => s.products.length);
 }
 
-/* ─── Database: Subscribers & Dispatch Logs ───────────────── */
+/* ─── Subscribers ─────────────────────────────────────────── */
 const ELIGIBLE_USER = `
   u.newsletter_opted_in = TRUE
   AND u.email_verified = TRUE
   AND u.status NOT IN ('banned', 'deleted', 'flagged')`;
 
-/** 4-Day Rotating Batch: Random eligible users with no send in last 4 days */
 async function fetch4DaySubscribers(limit) {
   const { rows } = await pool.query(
-    `SELECT u.id, u.email, u.name
-     FROM ${CFG.USERS_TABLE} u
+    `SELECT u.id, u.email, u.name FROM ${CFG.USERS_TABLE} u
      WHERE ${ELIGIBLE_USER}
        AND NOT EXISTS (
          SELECT 1 FROM ${CFG.LOGS_TABLE} nl
-         WHERE nl.user_id = u.id
-           AND nl.status = 'sent'
-           AND nl.sent_at >= NOW() - INTERVAL '4 days'
-       )
-     ORDER BY RANDOM()
-     LIMIT $1`,
-    [limit]
-  );
+         WHERE nl.user_id = u.id AND nl.status = 'sent'
+           AND nl.sent_at >= NOW() - INTERVAL '4 days')
+     ORDER BY RANDOM() LIMIT $1`, [limit]);
   return rows;
 }
-
-/** Weekly Batch: All eligible users not yet sent this week's key */
 async function fetchWeeklySubscribers(weekKey) {
   const { rows } = await pool.query(
-    `SELECT u.id, u.email, u.name
-     FROM ${CFG.USERS_TABLE} u
+    `SELECT u.id, u.email, u.name FROM ${CFG.USERS_TABLE} u
      WHERE ${ELIGIBLE_USER}
        AND NOT EXISTS (
          SELECT 1 FROM ${CFG.LOGS_TABLE} nl
-         WHERE nl.user_id = u.id AND nl.week_key = $1 AND nl.status = 'sent'
-       )
-     ORDER BY u.created_at DESC`,
-    [weekKey]
-  );
+         WHERE nl.user_id = u.id AND nl.week_key = $1 AND nl.status = 'sent')
+     ORDER BY u.created_at DESC`, [weekKey]);
   return rows;
 }
-
 async function logSend(userId, weekKey, status, errorMsg = null) {
   try {
     await pool.query(
-      `INSERT INTO ${CFG.LOGS_TABLE}
-         (user_id, week_key, status, error_message, sent_at)
+      `INSERT INTO ${CFG.LOGS_TABLE} (user_id, week_key, status, error_message, sent_at)
        VALUES ($1, $2, $3, $4, NOW())
        ON CONFLICT (user_id, week_key)
-       DO UPDATE SET status = EXCLUDED.status,
-                     error_message = EXCLUDED.error_message,
-                     sent_at = NOW()`,
-      [userId, weekKey, status, errorMsg]
-    );
-  } catch (err) {
-    console.warn(`[market-newsletter] log write failed user=${userId}:`, err.message);
-  }
+       DO UPDATE SET status = EXCLUDED.status, error_message = EXCLUDED.error_message, sent_at = NOW()`,
+      [userId, weekKey, status, errorMsg]);
+  } catch (err) { console.warn(`[market-newsletter] log failed:`, err.message); }
 }
 
-/* ─── Email Template (Table-Based, Email-Client Compatible) ─ */
-function pinBody(p, { height, radius, titleSize, priceSize }) {
+/* ─── Template ────────────────────────────────────────────── */
+function pinBody(p, { height, width, radius, titleSize, priceSize }) {
   const wasSize = Math.max(11, priceSize - 3);
-
-  const currentPrice =
-    p.price > 0
-      ? `<span style="font-size:${priceSize}px;font-weight:900;color:#111827;">${formatPrice(p.price)}</span>`
-      : `<span style="font-size:${priceSize}px;font-weight:900;color:#6b7280;">See price</span>`;
-
-  // Struck-through original price — only when we have a real price drop.
+  const currentPrice = p.price > 0
+    ? `<span style="font-size:${priceSize}px;font-weight:900;color:#111827;">${formatPrice(p.price)}</span>`
+    : `<span style="font-size:${priceSize}px;font-weight:900;color:#6b7280;">See price</span>`;
   const originalPrice = p.originalPrice
-    ? `<span style="margin-left:6px;font-size:${wasSize}px;font-weight:600;color:#9ca3af;text-decoration:line-through;">${formatPrice(p.originalPrice)}</span>`
-    : "";
-
+    ? `<span style="margin-left:6px;font-size:${wasSize}px;font-weight:600;color:#9ca3af;text-decoration:line-through;">${formatPrice(p.originalPrice)}</span>` : "";
   const discountBadge = p.hasDiscount
-    ? `<span style="display:inline-block;margin-left:6px;padding:3px 8px;background:#dcfce7;border-radius:999px;color:#15803d;font-size:10px;font-weight:800;white-space:nowrap;">${p.discountPercent}% OFF</span>`
-    : "";
-
+    ? `<span style="display:inline-block;margin-left:6px;padding:3px 8px;background:#dcfce7;border-radius:999px;color:#15803d;font-size:10px;font-weight:800;white-space:nowrap;">${p.discountPercent}% OFF</span>` : "";
   const savings = p.discountAmount > 0
-    ? `<p style="margin:3px 0 4px;font-size:11px;font-weight:700;color:#15803d;">You save ${formatPrice(p.discountAmount)}</p>`
-    : "";
+    ? `<p style="margin:3px 0 4px;font-size:11px;font-weight:700;color:#15803d;">You save ${formatPrice(p.discountAmount)}</p>` : "";
 
   return `
     <a href="${productUrl(p)}" style="text-decoration:none;display:block;">
-      <img src="${escHtml(p.image)}" alt="${escHtml(p.title)}" width="100%" height="${height}"
-           style="display:block;width:100%;height:${height}px;object-fit:cover;border-radius:${radius}px;background:#f3f4f6;" />
+      <img src="${escHtml(p.image)}" alt="${escHtml(p.title)}" width="${width}" height="${height}"
+           style="display:block;width:100%;max-width:${width}px;height:${height}px;object-fit:cover;border-radius:${radius}px;background:#f3f4f6;" />
       <div style="padding:8px 4px 0;">
         <p style="margin:0 0 4px;font-size:${titleSize}px;font-weight:700;color:#111827;line-height:1.35;white-space:nowrap;overflow:hidden;text-overflow:ellipsis;">${escHtml(p.title)}</p>
         <p style="margin:0 0 3px;line-height:1.5;">${currentPrice}${originalPrice}${discountBadge}</p>
@@ -421,7 +377,7 @@ function pinBody(p, { height, radius, titleSize, priceSize }) {
 
 const pinCard = (p) =>
   `<td width="50%" style="padding:6px;vertical-align:top;">${
-    p ? pinBody(p, { height: 220, radius: 14, titleSize: 13, priceSize: 14 }) : ""
+    p ? pinBody(p, { height: 220, width: 260, radius: 14, titleSize: 13, priceSize: 14 }) : ""
   }</td>`;
 
 function pinGrid(products) {
@@ -452,6 +408,10 @@ export function buildMarketNewsletterHtml(subscriber = {}, products = [], sectio
   const linkStyle = "color:#6b7280;text-decoration:underline;";
 
   const topDiscount = maxDiscountPercent(products, sections);
+  const promoItems = getPromoImages(products, sections);
+  const annotations = buildGmailAnnotationsScript(promoItems, topDiscount);
+  const preheader = buildPreheader(products, topDiscount);
+
   const intro = topDiscount > 0
     ? `Discover trending products and top deals from ${brand} — with savings of up to <strong style="color:#15803d;">${topDiscount}% off</strong> right now.`
     : `Discover trending products and top deals from ${brand}.`;
@@ -459,39 +419,28 @@ export function buildMarketNewsletterHtml(subscriber = {}, products = [], sectio
   return `<!DOCTYPE html>
 <html><head>
 <meta charset="utf-8"/><meta name="viewport" content="width=device-width, initial-scale=1.0"/>
+<meta name="x-apple-disable-message-reformatting"/>
 <title>${firstName}, check out today's top picks on ${brand}</title>
+${annotations}
 </head>
 <body style="margin:0;padding:0;background:#f4f4f5;font-family:-apple-system,BlinkMacSystemFont,'Segoe UI',Roboto,Helvetica,Arial,sans-serif;">
+<div style="display:none;font-size:1px;line-height:1px;max-height:0;max-width:0;opacity:0;overflow:hidden;mso-hide:all;">${escHtml(preheader)}</div>
 <table width="100%" cellpadding="0" cellspacing="0" border="0" style="background:#f4f4f5;padding:20px 0;">
 <tr><td align="center">
 <table width="600" cellpadding="0" cellspacing="0" border="0" style="max-width:600px;width:100%;background:#ffffff;border-radius:16px;overflow:hidden;">
-
-  <!-- Header Logo -->
   <tr><td style="padding:16px 20px;border-bottom:1px solid #f0f0f0;font-size:22px;font-weight:900;color:#16a34a;">${brand}</td></tr>
-
-  <!-- Greeting -->
   <tr><td style="padding:24px 20px 6px;">
     <h1 style="margin:0;font-size:26px;font-weight:900;color:#111827;line-height:1.2;">${firstName}, here are fresh picks for you ✨</h1>
     <p style="margin:8px 0 0;font-size:14px;color:#6b7280;line-height:1.5;">${intro}</p>
   </td></tr>
-
-  <!-- Hero Spotlight -->
-  ${hero ? `<tr><td style="padding:16px 20px 4px;">${pinBody(hero, { height: 320, radius: 16, titleSize: 16, priceSize: 18 })}</td></tr>` : ""}
-
-  <!-- CTA Button -->
+  ${hero ? `<tr><td style="padding:16px 20px 4px;">${pinBody(hero, { height: 320, width: 560, radius: 16, titleSize: 16, priceSize: 18 })}</td></tr>` : ""}
   <tr><td align="center" style="padding:18px 20px 6px;">
     <a href="${browseUrl}" style="display:inline-block;background:#111827;color:#ffffff;font-size:14px;font-weight:800;padding:13px 36px;border-radius:999px;text-decoration:none;">Explore All Deals</a>
   </td></tr>
-
-  <!-- Grid of Pins -->
   ${rest.length ? `
   <tr><td style="padding:10px 20px 0;font-size:17px;font-weight:900;color:#111827;">More to explore</td></tr>
   <tr><td style="padding:4px 14px 0;">${pinGrid(rest.slice(0, 6))}</td></tr>` : ""}
-
-  <!-- Category Blocks -->
   ${sections.map(categoryBlock).join("")}
-
-  <!-- Footer -->
   <tr><td style="padding:24px 20px;background:#fafafa;border-top:1px solid #f0f0f0;text-align:center;font-size:11px;color:#9ca3af;line-height:1.6;">
     <p style="margin:0 0 8px;">You are receiving this because you subscribed to ${brand} notifications.</p>
     <p style="margin:0;">
@@ -501,21 +450,27 @@ export function buildMarketNewsletterHtml(subscriber = {}, products = [], sectio
     </p>
     <p style="margin:8px 0 0;">© ${new Date().getFullYear()} ${brand}. All rights reserved.</p>
   </td></tr>
-
 </table>
 </td></tr>
 </table>
 </body></html>`;
 }
 
-/* ─── Sending Logic with Resend ───────────────────────────── */
+function buildMarketNewsletterText(subscriber = {}, products = [], topDiscount = 0) {
+  const first = getFirstName(subscriber.name) || "there";
+  const lines = products.slice(0, 8).map((p) =>
+    `- ${p.title} — ${formatPrice(p.price)}${p.hasDiscount ? ` (${p.discountPercent}% OFF)` : ""} ${productUrl(p)}`);
+  return `${first}, fresh picks on ${BRAND}${topDiscount > 0 ? ` — up to ${topDiscount}% off` : ""}\n\n${lines.join("\n")}\n\nShop all: ${FRONTEND_URL}/browse\nUnsubscribe: ${CFG.UNSUBSCRIBE_URL}`;
+}
+
+/* ─── Sending ─────────────────────────────────────────────── */
 const buildSubject = (name, topDiscount = 0) => {
   const first = getFirstName(name) || "Hey";
   const offer = topDiscount > 0 ? ` — up to ${topDiscount}% off` : "";
   return `${first}, fresh market deals just dropped on ${BRAND}${offer} ✨`;
 };
 
-async function sendEmail(resend, { to, subject, html }) {
+async function sendEmail(resend, { to, subject, html, text }) {
   let lastError;
   for (let attempt = 1; attempt <= CFG.MAX_RETRIES + 1; attempt++) {
     try {
@@ -525,7 +480,11 @@ async function sendEmail(resend, { to, subject, html }) {
         replyTo: SUPPORT,
         subject,
         html,
-        headers: { "List-Unsubscribe": `<${CFG.UNSUBSCRIBE_URL}>` },
+        ...(text ? { text } : {}),
+        headers: {
+          "List-Unsubscribe": `<${CFG.UNSUBSCRIBE_URL}>`,
+          "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
+        },
       });
       if (error) throw new Error(error.message);
       return { ok: true, id: data?.id };
@@ -547,20 +506,13 @@ export async function sendMarketNewsletter({ weekly = false } = {}) {
   const startedAt = Date.now();
   const weekKey = weekly ? getWeekKey() : `DEAL-${startedAt}`;
   const summary = (extra) => ({
-    total: 0,
-    sent: 0,
-    failed: 0,
-    ...extra,
+    total: 0, sent: 0, failed: 0, ...extra,
     duration_seconds: ((Date.now() - startedAt) / 1000).toFixed(1),
   });
-
   const resend = getClient();
   if (!CFG.DRY_RUN && !resend) return summary({ error: "RESEND_API_KEY not configured" });
 
-  const subscribers = weekly
-    ? await fetchWeeklySubscribers(weekKey)
-    : await fetch4DaySubscribers(CFG.BATCH_SIZE);
-
+  const subscribers = weekly ? await fetchWeeklySubscribers(weekKey) : await fetch4DaySubscribers(CFG.BATCH_SIZE);
   if (!subscribers.length) return summary({ message: "No subscribers due for dispatch" });
 
   const total = subscribers.length;
@@ -568,71 +520,52 @@ export async function sendMarketNewsletter({ weekly = false } = {}) {
   if (products.length < 3) return summary({ total, error: "Not enough active products in DB" });
   const sections = await loadSections();
   const topDiscount = maxDiscountPercent(products, sections);
+  const promoItems = getPromoImages(products, sections);
 
   if (CFG.DRY_RUN) {
-    console.log(`[market-newsletter] Dry run enabled. Would dispatch to ${total} subscribers.`);
-    return summary({ total, dryRun: true, topDiscount });
+    console.log(`[market-newsletter] Dry run. Would dispatch to ${total}. promoImages=${promoItems.length}`);
+    return summary({ total, dryRun: true, topDiscount, promoImages: promoItems.length });
   }
 
-  let sent = 0;
-  let failed = 0;
-
+  let sent = 0, failed = 0;
   for (const [index, subscriber] of subscribers.entries()) {
     const result = await sendEmail(resend, {
       to: subscriber.email,
       subject: buildSubject(subscriber.name, topDiscount),
       html: buildMarketNewsletterHtml(subscriber, products, sections),
+      text: buildMarketNewsletterText(subscriber, products, topDiscount),
     });
-
     if (result.ok) sent++;
-    else {
-      failed++;
-      console.error(`[market-newsletter] Failed dispatch user=${subscriber.id}:`, result.error);
-    }
-
+    else { failed++; console.error(`[market-newsletter] Failed user=${subscriber.id}:`, result.error); }
     await logSend(subscriber.id, weekKey, result.ok ? "sent" : "failed", result.error ?? null);
-
     const isBatchEnd = (index + 1) % CFG.BATCH_SIZE === 0;
     await sleep(isBatchEnd ? CFG.BATCH_DELAY_MS : CFG.SEND_GAP_MS);
   }
-
-  const result = summary({ total, sent, failed, topDiscount });
-  console.log("[market-newsletter] Batch dispatch complete:", result);
+  const result = summary({ total, sent, failed, topDiscount, promoImages: promoItems.length });
+  console.log("[market-newsletter] Batch complete:", result);
   return result;
 }
 
 export const sendWeeklyMarketNewsletter = () => sendMarketNewsletter({ weekly: true });
 export const send4DayMarketNewsletter = () => sendMarketNewsletter({ weekly: false });
 
-/** Instant Single Test Email (Direct to Admin Inbox) */
 export async function sendTestMarketNewsletter(targetEmail = "adeloyejoshua2020@gmail.com") {
   const products = await fetchMarketTopProducts(7);
   if (!products.length) return { success: false, error: "No active products in DB" };
-
   const subscriber = { name: "Adeloye", email: targetEmail };
   const sections = await loadSections();
   const topDiscount = maxDiscountPercent(products, sections);
+  const promoItems = getPromoImages(products, sections);
   const html = buildMarketNewsletterHtml(subscriber, products, sections);
   const resend = getClient();
-
-  if (!resend) {
-    return { success: false, error: "RESEND_API_KEY is not configured" };
-  }
-
+  if (!resend) return { success: false, error: "RESEND_API_KEY is not configured" };
   const result = await sendEmail(resend, {
     to: targetEmail,
     subject: `${buildSubject(subscriber.name, topDiscount)} [TEST]`,
     html,
+    text: buildMarketNewsletterText(subscriber, products, topDiscount),
   });
-
   return result.ok
-    ? {
-        success: true,
-        targetEmail,
-        productsCount: products.length,
-        discountedCount: collectProducts(products, sections).filter((p) => p.hasDiscount).length,
-        topDiscount,
-        resendId: result.id,
-      }
+    ? { success: true, targetEmail, productsCount: products.length, promoImages: promoItems.length, topDiscount, resendId: result.id }
     : { success: false, error: result.error };
 }
