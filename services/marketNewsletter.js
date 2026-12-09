@@ -1,4 +1,3 @@
-
 // FILE: services/marketNewsletter.js
 // Loemart Market — Automated Shopping Newsletter
 // Resend + PostgreSQL/CockroachDB + Cloudflare R2
@@ -35,9 +34,7 @@ function boundedInt(value, fallback, min = 0, max = Number.MAX_SAFE_INTEGER) {
 
   const n = Number(value);
 
-  return Number.isInteger(n) && n >= min
-    ? Math.min(n, max)
-    : fallback;
+  return Number.isInteger(n) && n >= min ? Math.min(n, max) : fallback;
 }
 
 function envBoolean(value, fallback = false) {
@@ -57,8 +54,7 @@ const BRAND = process.env.EMAIL_BRAND || "Loemart";
 const FROM_ADDRESS =
   process.env.EMAIL_FROM || "Loemart <no-reply@loemart.com>";
 
-const SUPPORT =
-  process.env.EMAIL_SUPPORT || "support@loemart.com";
+const SUPPORT = process.env.EMAIL_SUPPORT || "support@loemart.com";
 
 const LOGO_URL = String(process.env.EMAIL_LOGO_URL || "").trim();
 
@@ -70,7 +66,6 @@ const IMAGE_BASE_URL = (
 // Must return a real JPEG/PNG response.
 // Example:
 // https://loemart.com/cdn-cgi/image/format=jpeg,width=600,height=600,fit=cover/{url}
-
 const IMAGE_TRANSFORM_TEMPLATE = String(
   process.env.MARKET_NL_IMAGE_TRANSFORM_TEMPLATE || ""
 ).trim();
@@ -85,34 +80,22 @@ const LOGS_TABLE = "public.market_newsletter_logs";
 
 const COMPARE_PRICE_FIELDS = String(
   process.env.MARKET_COMPARE_PRICE_FIELD ||
-  "compare_at_price,original_price,regular_price,old_price,list_price,was_price,mrp"
+    "compare_at_price,original_price,regular_price,old_price,list_price,was_price,mrp"
 )
   .split(",")
   .map((field) => field.trim())
   .filter(Boolean);
 
-const DISCOUNT_PERCENT_FIELDS = [
-  "discount_percent",
-  "discount_percentage",
-];
+const DISCOUNT_PERCENT_FIELDS = ["discount_percent", "discount_percentage"];
+
+// Minimum number of products required to build or send a newsletter.
+// Shared with the admin route so preview and dispatch behave the same.
+export const MIN_NEWSLETTER_PRODUCTS = 3;
 
 const CFG = Object.freeze({
-  BATCH_SIZE: boundedInt(
-    process.env.MARKET_NL_BATCH_SIZE,
-    50,
-    1,
-    1000
-  ),
-
-  BATCH_DELAY_MS: boundedInt(
-    process.env.MARKET_NL_BATCH_DELAY_MS,
-    1200
-  ),
-
-  SEND_GAP_MS: boundedInt(
-    process.env.MARKET_NL_SEND_GAP_MS,
-    600
-  ),
+  BATCH_SIZE: boundedInt(process.env.MARKET_NL_BATCH_SIZE, 50, 1, 1000),
+  BATCH_DELAY_MS: boundedInt(process.env.MARKET_NL_BATCH_DELAY_MS, 1200),
+  SEND_GAP_MS: boundedInt(process.env.MARKET_NL_SEND_GAP_MS, 600),
 
   MAX_RETRIES: 2,
   RETRY_DELAY_MS: 1000,
@@ -121,12 +104,7 @@ const CFG = Object.freeze({
   CATEGORY_PRODUCTS: 4,
   MAX_CATEGORIES: 2,
 
-  PROMO_IMAGES: boundedInt(
-    process.env.MARKET_NL_PROMO_IMAGES,
-    8,
-    0,
-    10
-  ),
+  PROMO_IMAGES: boundedInt(process.env.MARKET_NL_PROMO_IMAGES, 8, 0, 10),
 
   DRY_RUN:
     envBoolean(process.env.MARKET_NL_DRY_RUN) ||
@@ -137,8 +115,7 @@ const CFG = Object.freeze({
    GENERAL UTILITIES
 ============================================================ */
 
-const sleep = (ms) =>
-  new Promise((resolve) => setTimeout(resolve, ms));
+const sleep = (ms) => new Promise((resolve) => setTimeout(resolve, ms));
 
 const priceFormatter = new Intl.NumberFormat("en-NG", {
   style: "currency",
@@ -148,9 +125,7 @@ const priceFormatter = new Intl.NumberFormat("en-NG", {
 });
 
 function formatPrice(value) {
-  return Number.isFinite(value)
-    ? priceFormatter.format(value)
-    : "See price";
+  return Number.isFinite(value) ? priceFormatter.format(value) : "See price";
 }
 
 function escHtml(value) {
@@ -192,9 +167,7 @@ function positiveNumber(value) {
 
   const number = Number(value);
 
-  return Number.isFinite(number) && number > 0
-    ? number
-    : null;
+  return Number.isFinite(number) && number > 0 ? number : null;
 }
 
 function roundMoney(value) {
@@ -268,10 +241,7 @@ function webUrl(value, base = FRONTEND_URL) {
   }
 
   try {
-    const url = new URL(
-      value.trim(),
-      `${base.replace(/\/+$/, "")}/`
-    );
+    const url = new URL(value.trim(), `${base.replace(/\/+$/, "")}/`);
 
     if (!["http:", "https:"].includes(url.protocol)) {
       return null;
@@ -295,14 +265,24 @@ function productUrl(product) {
     : `${FRONTEND_URL}/browse`;
 }
 
+/**
+ * ISO-8601 week key (e.g. "2026-W50").
+ * The ISO year is used, so dates near New Year get the correct
+ * year/week pair and week 53 only appears in years that have it.
+ */
 function getWeekKey(now = new Date()) {
-  const jan1 = new Date(now.getFullYear(), 0, 1);
-
-  const week = Math.ceil(
-    ((now - jan1) / 86400000 + jan1.getDay() + 1) / 7
+  const d = new Date(
+    Date.UTC(now.getFullYear(), now.getMonth(), now.getDate())
   );
 
-  return `${now.getFullYear()}-W${String(week).padStart(2, "0")}`;
+  // Shift to the Thursday of the current ISO week.
+  const day = d.getUTCDay() || 7;
+  d.setUTCDate(d.getUTCDate() + 4 - day);
+
+  const yearStart = new Date(Date.UTC(d.getUTCFullYear(), 0, 1));
+  const week = Math.ceil(((d - yearStart) / 86400000 + 1) / 7);
+
+  return `${d.getUTCFullYear()}-W${String(week).padStart(2, "0")}`;
 }
 
 /* ============================================================
@@ -358,10 +338,7 @@ function getGmailImageUrl(sourceUrl) {
   }
 
   try {
-    const transformed = IMAGE_TRANSFORM_TEMPLATE.replace(
-      "{url}",
-      sourceUrl
-    );
+    const transformed = IMAGE_TRANSFORM_TEMPLATE.replace("{url}", sourceUrl);
 
     const result = webUrl(transformed);
 
@@ -389,21 +366,15 @@ function extractImage(product) {
     product.main_image,
 
     ...images.map((image) =>
-      typeof image === "string"
-        ? image
-        : image?.url || image?.image_url
+      typeof image === "string" ? image : image?.url || image?.image_url
     ),
 
-    ...variants.map(
-      (variant) => variant?.image_url || variant?.image
-    ),
+    ...variants.map((variant) => variant?.image_url || variant?.image),
   ];
 
   const unique = [
     ...new Set(
-      candidates
-        .map((value) => webUrl(value, IMAGE_BASE_URL))
-        .filter(Boolean)
+      candidates.map((value) => webUrl(value, IMAGE_BASE_URL)).filter(Boolean)
     ),
   ];
 
@@ -428,16 +399,10 @@ function extractImage(product) {
 function calculateDiscount(product, price) {
   const comparePrice = firstMoney([
     product.originalPrice,
-    ...COMPARE_PRICE_FIELDS.map(
-      (field) => product[field]
-    ),
+    ...COMPARE_PRICE_FIELDS.map((field) => product[field]),
   ]);
 
-  if (
-    price !== null &&
-    comparePrice !== null &&
-    comparePrice > price
-  ) {
+  if (price !== null && comparePrice !== null && comparePrice > price) {
     const discountAmount = roundMoney(comparePrice - price);
 
     const discountPercent = Math.min(
@@ -455,9 +420,7 @@ function calculateDiscount(product, price) {
 
   const storedPercent = firstStoredPercent([
     product.discountPercent,
-    ...DISCOUNT_PERCENT_FIELDS.map(
-      (field) => product[field]
-    ),
+    ...DISCOUNT_PERCENT_FIELDS.map((field) => product[field]),
   ]);
 
   return {
@@ -468,7 +431,14 @@ function calculateDiscount(product, price) {
   };
 }
 
+/**
+ * Idempotent: products that were already normalized are returned
+ * untouched, so running normalization twice (fetch -> prepareContent)
+ * can never lose or alter data.
+ */
 function normalizeProduct(product = {}) {
+  if (product.__normalized) return product;
+
   const price = positiveMoney(product.price);
 
   const discount = calculateDiscount(product, price);
@@ -476,22 +446,15 @@ function normalizeProduct(product = {}) {
   const image = extractImage(product);
 
   return {
+    __normalized: true,
+
     id: product.id ?? null,
 
-    slug: cleanText(
-      product.slug || product.id || "",
-      300
-    ),
+    slug: cleanText(product.slug || product.id || "", 300),
 
-    title: cleanText(
-      product.name || product.title || "Untitled Product",
-      300
-    ),
+    title: cleanText(product.name || product.title || "Untitled Product", 300),
 
-    category: cleanText(
-      product.category || "Featured",
-      100
-    ),
+    category: cleanText(product.category || "Featured", 100),
 
     price,
 
@@ -506,9 +469,7 @@ function normalizeProduct(product = {}) {
     gmailImage: getGmailImageUrl(image),
 
     isPriority: Boolean(
-      product.isPriority ||
-      product.is_sponsored ||
-      product.is_featured
+      product.isPriority || product.is_sponsored || product.is_featured
     ),
   };
 }
@@ -537,12 +498,7 @@ function titleKey(title) {
     .toLowerCase()
     .replace(/[^a-z0-9\s]+/g, " ")
     .split(/\s+/)
-    .filter(
-      (word) =>
-        word &&
-        !COLOR_WORDS.has(word) &&
-        !FILLER_WORDS.has(word)
-    );
+    .filter((word) => word && !COLOR_WORDS.has(word) && !FILLER_WORDS.has(word));
 
   return words.slice(0, 3).sort().join(" ");
 }
@@ -585,17 +541,11 @@ function weightedSample(items, limit, weightFn) {
   while (remaining.length && picked.length < limit) {
     const weights = remaining.map(weightFn);
 
-    const total = weights.reduce(
-      (sum, weight) => sum + weight,
-      0
-    );
+    const total = weights.reduce((sum, weight) => sum + weight, 0);
 
     if (total <= 0) {
       picked.push(
-        remaining.splice(
-          Math.floor(Math.random() * remaining.length),
-          1
-        )[0]
+        remaining.splice(Math.floor(Math.random() * remaining.length), 1)[0]
       );
 
       continue;
@@ -622,13 +572,9 @@ function weightedSample(items, limit, weightFn) {
 function pickDiverseProducts(rawRows, limit) {
   const normalized = rawRows.map(normalizeProduct);
 
-  const { unique, duplicates } =
-    dedupeSimilarProducts(normalized);
+  const { unique, duplicates } = dedupeSimilarProducts(normalized);
 
-  const base =
-    unique.length >= limit
-      ? unique
-      : [...unique, ...duplicates];
+  const base = unique.length >= limit ? unique : [...unique, ...duplicates];
 
   const withImages = base.filter((product) => product.image);
   const withoutImages = base.filter((product) => !product.image);
@@ -640,31 +586,21 @@ function pickDiverseProducts(rawRows, limit) {
   );
 
   if (picked.length < limit) {
-    const selectedIds = new Set(
-      picked.map((product) => String(product.id))
-    );
+    const selectedIds = new Set(picked.map((product) => String(product.id)));
 
     const remaining = withoutImages.filter(
       (product) => !selectedIds.has(String(product.id))
     );
 
     picked.push(
-      ...weightedSample(
-        remaining,
-        limit - picked.length,
-        productWeight
-      )
+      ...weightedSample(remaining, limit - picked.length, productWeight)
     );
   }
 
   if (picked.length < limit) {
-    const remaining = base.filter(
-      (product) => !picked.includes(product)
-    );
+    const remaining = base.filter((product) => !picked.includes(product));
 
-    picked.push(
-      ...shuffle(remaining).slice(0, limit - picked.length)
-    );
+    picked.push(...shuffle(remaining).slice(0, limit - picked.length));
   }
 
   return picked.slice(0, limit);
@@ -684,9 +620,7 @@ const BASE_CONDITIONS = [
 
 const BASE_WHERE = BASE_CONDITIONS.join(" AND ");
 
-export async function fetchMarketTopProducts(
-  limit = CFG.MAIN_PRODUCTS
-) {
+export async function fetchMarketTopProducts(limit = CFG.MAIN_PRODUCTS) {
   const safeLimit = boundedInt(limit, CFG.MAIN_PRODUCTS, 1, 100);
 
   const { rows } = await pool.query(
@@ -709,19 +643,9 @@ export async function fetchMarketCategorySections(
   perCategory = CFG.CATEGORY_PRODUCTS,
   maxCategories = CFG.MAX_CATEGORIES
 ) {
-  const safePerCategory = boundedInt(
-    perCategory,
-    CFG.CATEGORY_PRODUCTS,
-    1,
-    20
-  );
+  const safePerCategory = boundedInt(perCategory, CFG.CATEGORY_PRODUCTS, 1, 20);
 
-  const safeMaxCategories = boundedInt(
-    maxCategories,
-    CFG.MAX_CATEGORIES,
-    1,
-    10
-  );
+  const safeMaxCategories = boundedInt(maxCategories, CFG.MAX_CATEGORIES, 1, 10);
 
   const { rows: categoryRows } = await pool.query(
     `SELECT
@@ -744,8 +668,7 @@ export async function fetchMarketCategorySections(
 
   if (!categoryRows.length) return [];
 
-  const selectedCategories = shuffle(categoryRows)
-    .slice(0, safeMaxCategories);
+  const selectedCategories = shuffle(categoryRows).slice(0, safeMaxCategories);
 
   const sections = await Promise.all(
     selectedCategories.map(async ({ category }) => {
@@ -763,17 +686,12 @@ export async function fetchMarketCategorySections(
 
       return {
         category,
-        products: pickDiverseProducts(
-          rows,
-          safePerCategory
-        ),
+        products: pickDiverseProducts(rows, safePerCategory),
       };
     })
   );
 
-  return sections.filter(
-    (section) => section.products.length >= 2
-  );
+  return sections.filter((section) => section.products.length >= 2);
 }
 
 async function loadSections() {
@@ -803,17 +721,12 @@ function prepareContent(products = [], sections = []) {
     .filter((section) => Array.isArray(section?.products))
     .map((section) => ({
       category: cleanText(section.category || "Featured", 100),
-
-      products: section.products
-        .filter(Boolean)
-        .map(normalizeProduct),
+      products: section.products.filter(Boolean).map(normalizeProduct),
     }))
     .filter((section) => section.products.length > 0)
     .slice(0, CFG.MAX_CATEGORIES);
 
-  const all = [...main, ...groups.flatMap(
-    (section) => section.products
-  )];
+  const all = [...main, ...groups.flatMap((section) => section.products)];
 
   // Gmail needs unique image URLs.
   const promoItems = [];
@@ -837,8 +750,7 @@ function prepareContent(products = [], sections = []) {
     promoItems,
 
     topDiscount: all.reduce(
-      (maximum, product) =>
-        Math.max(maximum, product.discountPercent),
+      (maximum, product) => Math.max(maximum, product.discountPercent),
       0
     ),
   };
@@ -884,10 +796,11 @@ function buildGmailAnnotationsScript(content) {
   // Product carousel.
   // Gmail requires at least two unique compatible images.
   const products = content.promoItems
-    .filter((product) =>
-      product.gmailImage &&
-      product.id &&
-      isAllowedImageUrl(product.gmailImage)
+    .filter(
+      (product) =>
+        product.gmailImage &&
+        product.id &&
+        isAllowedImageUrl(product.gmailImage)
     )
     .slice(0, 10);
 
@@ -907,8 +820,7 @@ function buildGmailAnnotationsScript(content) {
 
       // Gmail carousel price properties must be consistent.
       if (everyProductHasPrice) {
-        const originalPrice =
-          product.originalPrice || product.price;
+        const originalPrice = product.originalPrice || product.price;
 
         card.price = originalPrice;
         card.priceCurrency = "NGN";
@@ -970,12 +882,7 @@ function buildSubject(name, topDiscount = 0) {
 
 function pinBody(
   product,
-  {
-    width = 260,
-    radius = 14,
-    titleSize = 13,
-    priceSize = 15,
-  } = {}
+  { width = 260, radius = 14, titleSize = 13, priceSize = 15 } = {}
 ) {
   if (!product) return "";
 
@@ -1110,7 +1017,11 @@ function pinGrid(products = []) {
     rows += `
       <tr>
         ${pinCard(products[index])}
-        ${products[index + 1] ? pinCard(products[index + 1]) : "<td width='50%'></td>"}
+        ${
+          products[index + 1]
+            ? pinCard(products[index + 1])
+            : "<td width='50%'></td>"
+        }
       </tr>
     `;
   }
@@ -1134,8 +1045,9 @@ function pinGrid(products = []) {
 ============================================================ */
 
 function categoryBlock(section) {
-  const url =
-    `${FRONTEND_URL}/browse?category=${encodeURIComponent(section.category)}`;
+  const url = `${FRONTEND_URL}/browse?category=${encodeURIComponent(
+    section.category
+  )}`;
 
   return `
     <tr>
@@ -1187,9 +1099,7 @@ function categoryBlock(section) {
 ============================================================ */
 
 function renderNewsletterHtml(subscriber, content) {
-  const firstName = escHtml(
-    getFirstName(subscriber?.name) || "there"
-  );
+  const firstName = escHtml(getFirstName(subscriber?.name) || "there");
 
   const brand = escHtml(BRAND);
 
@@ -1469,17 +1379,33 @@ function renderNewsletterHtml(subscriber, content) {
 </html>`;
 }
 
+/**
+ * Public HTML builder used by the admin preview endpoint.
+ *
+ * @param {Object} subscriber  e.g. { name: "there" }
+ * @param {Array}  products    Main products (raw or already normalized)
+ * @param {Array}  sections    Category sections [{ category, products }]
+ * @returns {string} Complete newsletter HTML
+ */
+export function buildMarketNewsletterHtml(
+  subscriber = {},
+  products = [],
+  sections = []
+) {
+  const content = prepareContent(products, sections);
+
+  return renderNewsletterHtml(subscriber, content);
+}
+
 /* ============================================================
    PLAIN TEXT EMAIL
 ============================================================ */
 
 function renderNewsletterText(subscriber, content) {
-  const firstName =
-    getFirstName(subscriber?.name) || "there";
+  const firstName = getFirstName(subscriber?.name) || "there";
 
   const lines = content.products.map((product) => {
-    let line =
-      `- ${product.title} — ${formatPrice(product.price)}`;
+    let line = `- ${product.title} — ${formatPrice(product.price)}`;
 
     if (product.discountPercent > 0) {
       line += ` (${product.discountPercent}% OFF)`;
@@ -1495,8 +1421,9 @@ function renderNewsletterText(subscriber, content) {
   });
 
   const categoryLines = content.sections.map((section) => {
-    const products = section.products.map((product) =>
-      `- ${product.title}: ${formatPrice(product.price)}\n  ${productUrl(product)}`
+    const products = section.products.map(
+      (product) =>
+        `- ${product.title}: ${formatPrice(product.price)}\n  ${productUrl(product)}`
     );
 
     return `\n${section.category}\n${products.join("\n")}`;
@@ -1505,7 +1432,7 @@ function renderNewsletterText(subscriber, content) {
   return `
 ${firstName}, fresh picks on ${BRAND}!
 
-Discover trending products and deals from Loemart.
+Discover trending products and deals from ${BRAND}.
 
 ${lines.join("\n")}
 
@@ -1605,12 +1532,7 @@ async function fetchWeeklySubscribers(weekKey) {
    SEND LOGGING
 ============================================================ */
 
-async function logSend(
-  userId,
-  weekKey,
-  status,
-  errorMessage = null
-) {
+async function logSend(userId, weekKey, status, errorMessage = null) {
   try {
     await pool.query(
       `INSERT INTO ${LOGS_TABLE}
@@ -1625,16 +1547,11 @@ async function logSend(
         userId,
         weekKey,
         status,
-        errorMessage
-          ? String(errorMessage).slice(0, 2000)
-          : null,
+        errorMessage ? String(errorMessage).slice(0, 2000) : null,
       ]
     );
   } catch (error) {
-    console.warn(
-      "[market-newsletter] Log failed:",
-      error?.message
-    );
+    console.warn("[market-newsletter] Log failed:", error?.message);
   }
 }
 
@@ -1651,9 +1568,7 @@ function getClient() {
     return null;
   }
 
-  resendClient = new Resend(
-    process.env.RESEND_API_KEY
-  );
+  resendClient = new Resend(process.env.RESEND_API_KEY);
 
   return resendClient;
 }
@@ -1662,10 +1577,7 @@ function getClient() {
    EMAIL DELIVERY AND RETRIES
 ============================================================ */
 
-async function sendEmail(
-  resend,
-  { to, subject, html, text }
-) {
+async function sendEmail(resend, { to, subject, html, text }) {
   if (!isEmail(to)) {
     return {
       ok: false,
@@ -1683,22 +1595,16 @@ async function sendEmail(
 
     headers: {
       "List-Unsubscribe": `<${UNSUBSCRIBE_URL}>`,
-      "List-Unsubscribe-Post":
-        "List-Unsubscribe=One-Click",
+      "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
       Precedence: "bulk",
     },
   };
 
   let lastError;
 
-  for (
-    let attempt = 0;
-    attempt <= CFG.MAX_RETRIES;
-    attempt++
-  ) {
+  for (let attempt = 0; attempt <= CFG.MAX_RETRIES; attempt++) {
     try {
-      const { data, error } =
-        await resend.emails.send(payload);
+      const { data, error } = await resend.emails.send(payload);
 
       if (error) {
         throw new Error(error.message);
@@ -1717,9 +1623,7 @@ async function sendEmail(
       );
 
       if (attempt < CFG.MAX_RETRIES) {
-        await sleep(
-          CFG.RETRY_DELAY_MS * 2 ** attempt
-        );
+        await sleep(CFG.RETRY_DELAY_MS * 2 ** attempt);
       }
     }
   }
@@ -1734,9 +1638,7 @@ async function sendEmail(
    NEWSLETTER DISPATCH
 ============================================================ */
 
-export async function sendMarketNewsletter({
-  weekly = false,
-} = {}) {
+export async function sendMarketNewsletter({ weekly = false } = {}) {
   const startedAt = Date.now();
 
   const weekKey = weekly
@@ -1749,14 +1651,10 @@ export async function sendMarketNewsletter({
     failed: 0,
     ...extra,
 
-    duration_seconds: (
-      (Date.now() - startedAt) / 1000
-    ).toFixed(1),
+    duration_seconds: ((Date.now() - startedAt) / 1000).toFixed(1),
   });
 
-  const resend = CFG.DRY_RUN
-    ? null
-    : getClient();
+  const resend = CFG.DRY_RUN ? null : getClient();
 
   if (!CFG.DRY_RUN && !resend) {
     return summary({
@@ -1780,7 +1678,7 @@ export async function sendMarketNewsletter({
 
   const products = await fetchMarketTopProducts();
 
-  if (products.length < 3) {
+  if (products.length < MIN_NEWSLETTER_PRODUCTS) {
     return summary({
       error: "Not enough active products",
     });
@@ -1788,10 +1686,7 @@ export async function sendMarketNewsletter({
 
   const sections = await loadSections();
 
-  const content = prepareContent(
-    products,
-    sections
-  );
+  const content = prepareContent(products, sections);
 
   const gmailCards = content.promoItems.length;
 
@@ -1799,22 +1694,14 @@ export async function sendMarketNewsletter({
     const result = summary({
       total,
       dryRun: true,
-      categories: sections.map(
-        (section) => section.category
-      ),
-      products: content.products.map(
-        (product) => product.title
-      ),
+      categories: sections.map((section) => section.category),
+      products: content.products.map((product) => product.title),
       gmailCompatibleImages: gmailCards,
-      imageTransformationConfigured:
-        Boolean(IMAGE_TRANSFORM_TEMPLATE),
+      imageTransformationConfigured: Boolean(IMAGE_TRANSFORM_TEMPLATE),
       topDiscount: content.topDiscount,
     });
 
-    console.log(
-      "[market-newsletter] Dry run:",
-      result
-    );
+    console.log("[market-newsletter] Dry run:", result);
 
     return result;
   }
@@ -1826,20 +1713,11 @@ export async function sendMarketNewsletter({
     const result = await sendEmail(resend, {
       to: subscriber.email,
 
-      subject: buildSubject(
-        subscriber.name,
-        content.topDiscount
-      ),
+      subject: buildSubject(subscriber.name, content.topDiscount),
 
-      html: renderNewsletterHtml(
-        subscriber,
-        content
-      ),
+      html: renderNewsletterHtml(subscriber, content),
 
-      text: renderNewsletterText(
-        subscriber,
-        content
-      ),
+      text: renderNewsletterText(subscriber, content),
     });
 
     if (result.ok) {
@@ -1856,14 +1734,9 @@ export async function sendMarketNewsletter({
     );
 
     if (index + 1 < subscribers.length) {
-      const isBatchEnd =
-        (index + 1) % CFG.BATCH_SIZE === 0;
+      const isBatchEnd = (index + 1) % CFG.BATCH_SIZE === 0;
 
-      await sleep(
-        isBatchEnd
-          ? CFG.BATCH_DELAY_MS
-          : CFG.SEND_GAP_MS
-      );
+      await sleep(isBatchEnd ? CFG.BATCH_DELAY_MS : CFG.SEND_GAP_MS);
     }
   }
 
@@ -1871,17 +1744,12 @@ export async function sendMarketNewsletter({
     total,
     sent,
     failed,
-    categories: sections.map(
-      (section) => section.category
-    ),
+    categories: sections.map((section) => section.category),
     gmailCompatibleImages: gmailCards,
     topDiscount: content.topDiscount,
   });
 
-  console.log(
-    "[market-newsletter] Dispatch complete:",
-    result
-  );
+  console.log("[market-newsletter] Dispatch complete:", result);
 
   return result;
 }
@@ -1891,22 +1759,17 @@ export async function sendMarketNewsletter({
 ============================================================ */
 
 export const sendWeeklyMarketNewsletter = () =>
-  sendMarketNewsletter({
-    weekly: true,
-  });
+  sendMarketNewsletter({ weekly: true });
 
 export const send4DayMarketNewsletter = () =>
-  sendMarketNewsletter({
-    weekly: false,
-  });
+  sendMarketNewsletter({ weekly: false });
 
 /* ============================================================
    TEST NEWSLETTER
 ============================================================ */
 
-export async function sendTestMarketNewsletter(
-  targetEmail = "adeloyejoshua2020@gmail.com"
-) {
+// No default address: a missing email is rejected by the isEmail check.
+export async function sendTestMarketNewsletter(targetEmail) {
   const resend = getClient();
 
   if (!resend) {
@@ -1925,7 +1788,7 @@ export async function sendTestMarketNewsletter(
 
   const products = await fetchMarketTopProducts();
 
-  if (products.length < 3) {
+  if (products.length < MIN_NEWSLETTER_PRODUCTS) {
     return {
       success: false,
       error: "Not enough active products",
@@ -1934,33 +1797,21 @@ export async function sendTestMarketNewsletter(
 
   const sections = await loadSections();
 
-  const content = prepareContent(
-    products,
-    sections
-  );
+  const content = prepareContent(products, sections);
 
   const subscriber = {
-    name: "Adeloye",
+    name: "Test User",
     email: targetEmail,
   };
 
   const result = await sendEmail(resend, {
     to: targetEmail,
 
-    subject: `${buildSubject(
-      subscriber.name,
-      content.topDiscount
-    )} [TEST]`,
+    subject: `${buildSubject(subscriber.name, content.topDiscount)} [TEST]`,
 
-    html: renderNewsletterHtml(
-      subscriber,
-      content
-    ),
+    html: renderNewsletterHtml(subscriber, content),
 
-    text: renderNewsletterText(
-      subscriber,
-      content
-    ),
+    text: renderNewsletterText(subscriber, content),
   });
 
   if (!result.ok) {
@@ -1973,17 +1824,11 @@ export async function sendTestMarketNewsletter(
   return {
     success: true,
     targetEmail,
-    categories: sections.map(
-      (section) => section.category
-    ),
-    productsPicked: content.products.map(
-      (product) => product.title
-    ),
+    categories: sections.map((section) => section.category),
+    productsPicked: content.products.map((product) => product.title),
     topDiscount: content.topDiscount,
-    gmailCompatibleImages:
-      content.promoItems.length,
-    imageTransformationConfigured:
-      Boolean(IMAGE_TRANSFORM_TEMPLATE),
+    gmailCompatibleImages: content.promoItems.length,
+    imageTransformationConfigured: Boolean(IMAGE_TRANSFORM_TEMPLATE),
     resendId: result.id,
   };
 }
