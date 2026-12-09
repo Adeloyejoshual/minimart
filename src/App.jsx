@@ -1,7 +1,7 @@
 /**
  * src/App.jsx
  *
- * v3.4 — Persistent Authentication & Independent Auth Systems
+ * v3.5 — Persistent Authentication, Independent Auth Systems & Browse Routes
  *
  * BUYER AUTHENTICATION
  * - Uses marketplace_token for public.users.
@@ -25,6 +25,10 @@
  * - Tab-wake listener.
  * - System theme watcher.
  * - Responsive desktop/mobile routes.
+ *
+ * NEWSLETTER / BROWSE ROUTES (v3.5)
+ * - /browse, /loemart/explore, /loemart/new, /loemart/trending and
+ *   /loemart/deals all render CategoryCatalog.
  *
  * IMPORTANT
  * - Persistent browser storage does not extend JWT expiration.
@@ -1730,53 +1734,43 @@ function AppInner() {
 
         <Route
           path="/"
-          element={
-            <HomeRoute
-              user={user}
-            />
-          }
+          element={<HomeRoute user={user} />}
         />
 
         <Route
           path="/search"
-          element={
-            <SearchPage user={user} />
-          }
+          element={<SearchPage user={user} />}
         />
 
         <Route
           path="/product/:slug"
-          element={
-            <ProductRoute user={user} />
-          }
+          element={<ProductRoute user={user} />}
         />
 
         <Route
           path="/shop/:slug"
-          element={
-            <MarketDetail user={user} />
-          }
+          element={<MarketDetail user={user} />}
         />
 
         <Route
           path="/catalog"
-          element={
-            <CategoryCatalog user={user} />
-          }
+          element={<CategoryCatalog user={user} />}
+        />
+
+        {/* NEWSLETTER / BROWSE LINK */}
+        <Route
+          path="/browse"
+          element={<CategoryCatalog user={user} />}
         />
 
         <Route
           path="/category/:slug"
-          element={
-            <CategoryCatalog user={user} />
-          }
+          element={<CategoryCatalog user={user} />}
         />
 
         <Route
           path="/seller/:id"
-          element={
-            <SellerProfile user={user} />
-          }
+          element={<SellerProfile user={user} />}
         />
 
         <Route
@@ -1791,9 +1785,7 @@ function AppInner() {
 
         <Route
           path="/minimart"
-          element={
-            <MinimartPage user={user} />
-          }
+          element={<MinimartPage user={user} />}
         />
 
         <Route
@@ -1838,52 +1830,59 @@ function AppInner() {
 
         <Route
           path="/loemart/search"
-          element={
-            <LoemartSearchPage user={user} />
-          }
+          element={<LoemartSearchPage user={user} />}
         />
 
-        {/* ── NEW LOEMART MOBILE SEARCH ALIASES ── */}
+        {/* LOEMART CATALOG ROUTES */}
+        <Route
+          path="/loemart/explore"
+          element={<CategoryCatalog user={user} />}
+        />
+
+        <Route
+          path="/loemart/new"
+          element={<CategoryCatalog user={user} />}
+        />
+
+        <Route
+          path="/loemart/trending"
+          element={<CategoryCatalog user={user} />}
+        />
+
+        <Route
+          path="/loemart/deals"
+          element={<CategoryCatalog user={user} />}
+        />
+
+        {/* LOEMART MOBILE SEARCH ALIASES */}
         <Route
           path="/m/search"
-          element={
-            <LoemartSearchPage user={user} />
-          }
+          element={<LoemartSearchPage user={user} />}
         />
 
         <Route
           path="/mobile/search"
-          element={
-            <LoemartSearchPage user={user} />
-          }
+          element={<LoemartSearchPage user={user} />}
         />
 
         <Route
           path="/trending"
-          element={
-            <TrendingPage user={user} />
-          }
+          element={<TrendingPage user={user} />}
         />
 
         <Route
           path="/latest"
-          element={
-            <LatestPage user={user} />
-          }
+          element={<LatestPage user={user} />}
         />
 
         <Route
           path="/nearby"
-          element={
-            <NearbyRoute user={user} />
-          }
+          element={<NearbyRoute user={user} />}
         />
 
         <Route
           path="/deals"
-          element={
-            <DealsPage user={user} />
-          }
+          element={<DealsPage user={user} />}
         />
 
         {/* BUYER AUTHENTICATION */}
@@ -1895,9 +1894,7 @@ function AppInner() {
               user={user}
               authChecked={authChecked}
             >
-              <AuthPage
-                setUser={handleAuthSuccess}
-              />
+              <AuthPage setUser={handleAuthSuccess} />
             </AuthGuestRoute>
           }
         />
@@ -1906,10 +1903,7 @@ function AppInner() {
           path="/forgot-password"
           element={
             user ? (
-              <Navigate
-                to="/"
-                replace
-              />
+              <Navigate to="/" replace />
             ) : (
               <ForgotPassword />
             )
@@ -1920,14 +1914,9 @@ function AppInner() {
           path="/reset-password"
           element={
             user ? (
-              <Navigate
-                to="/"
-                replace
-              />
+              <Navigate to="/" replace />
             ) : (
-              <ResetPassword
-                setUser={handleAuthSuccess}
-              />
+              <ResetPassword setUser={handleAuthSuccess} />
             )
           }
         />
@@ -1941,9 +1930,7 @@ function AppInner() {
 
         <Route
           path="/become-seller"
-          element={
-            <BecomeSeller user={user} />
-          }
+          element={<BecomeSeller user={user} />}
         />
 
         <Route
@@ -1978,10 +1965,7 @@ function AppInner() {
         <Route
           path="/seller/subscription"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
+            <ProtectedRoute user={user} authChecked={authChecked}>
               <SubscriptionRoute />
             </ProtectedRoute>
           }
@@ -1990,10 +1974,7 @@ function AppInner() {
         <Route
           path="/seller/subscription/plans"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
+            <ProtectedRoute user={user} authChecked={authChecked}>
               <PlansRoute />
             </ProtectedRoute>
           }
@@ -2009,13 +1990,8 @@ function AppInner() {
         <Route
           path="/profile"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
-              <ProfileRoute
-                onLogout={handleLogout}
-              />
+            <ProtectedRoute user={user} authChecked={authChecked}>
+              <ProfileRoute onLogout={handleLogout} />
             </ProtectedRoute>
           }
         />
@@ -2023,13 +1999,8 @@ function AppInner() {
         <Route
           path="/profile/edit"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
-              <EditProfile
-                onProfileUpdate={handleProfileUpdate}
-              />
+            <ProtectedRoute user={user} authChecked={authChecked}>
+              <EditProfile onProfileUpdate={handleProfileUpdate} />
             </ProtectedRoute>
           }
         />
@@ -2037,10 +2008,7 @@ function AppInner() {
         <Route
           path="/saved"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
+            <ProtectedRoute user={user} authChecked={authChecked}>
               <SavedItems user={user} />
             </ProtectedRoute>
           }
@@ -2049,10 +2017,7 @@ function AppInner() {
         <Route
           path="/notifications"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
+            <ProtectedRoute user={user} authChecked={authChecked}>
               <NotificationsPage user={user} />
             </ProtectedRoute>
           }
@@ -2061,10 +2026,7 @@ function AppInner() {
         <Route
           path="/notifications/:id"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
+            <ProtectedRoute user={user} authChecked={authChecked}>
               <NotificationDetail user={user} />
             </ProtectedRoute>
           }
@@ -2073,14 +2035,8 @@ function AppInner() {
         <Route
           path="/settings"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
-              <SettingsPage
-                user={user}
-                onLogout={handleLogout}
-              />
+            <ProtectedRoute user={user} authChecked={authChecked}>
+              <SettingsPage user={user} onLogout={handleLogout} />
             </ProtectedRoute>
           }
         />
@@ -2088,10 +2044,7 @@ function AppInner() {
         <Route
           path="/minimart/add"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
+            <ProtectedRoute user={user} authChecked={authChecked}>
               <AddProduct user={user} />
             </ProtectedRoute>
           }
@@ -2102,10 +2055,7 @@ function AppInner() {
         <Route
           path="/conversations"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
+            <ProtectedRoute user={user} authChecked={authChecked}>
               <MessagesRoute user={user} />
             </ProtectedRoute>
           }
@@ -2114,10 +2064,7 @@ function AppInner() {
         <Route
           path="/messages"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
+            <ProtectedRoute user={user} authChecked={authChecked}>
               <MessagesRoute user={user} />
             </ProtectedRoute>
           }
@@ -2126,10 +2073,7 @@ function AppInner() {
         <Route
           path="/messages/:threadId"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
+            <ProtectedRoute user={user} authChecked={authChecked}>
               <ChatRoute user={user} />
             </ProtectedRoute>
           }
@@ -2138,10 +2082,7 @@ function AppInner() {
         <Route
           path="/chat/:threadId"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
+            <ProtectedRoute user={user} authChecked={authChecked}>
               <ChatRoute user={user} />
             </ProtectedRoute>
           }
@@ -2152,10 +2093,7 @@ function AppInner() {
         <Route
           path="/coupons"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
+            <ProtectedRoute user={user} authChecked={authChecked}>
               <CouponsRoute user={user} />
             </ProtectedRoute>
           }
@@ -2163,12 +2101,7 @@ function AppInner() {
 
         <Route
           path="/airtime-coupons"
-          element={
-            <Navigate
-              to="/coupons?tab=airtime"
-              replace
-            />
-          }
+          element={<Navigate to="/coupons?tab=airtime" replace />}
         />
 
         {/* OTHER PROTECTED BUYER ROUTES */}
@@ -2176,10 +2109,7 @@ function AppInner() {
         <Route
           path="/dashboard"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
+            <ProtectedRoute user={user} authChecked={authChecked}>
               <Dashboard user={user} />
             </ProtectedRoute>
           }
@@ -2188,10 +2118,7 @@ function AppInner() {
         <Route
           path="/spin"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
+            <ProtectedRoute user={user} authChecked={authChecked}>
               <SpinWheel user={user} />
             </ProtectedRoute>
           }
@@ -2200,10 +2127,7 @@ function AppInner() {
         <Route
           path="/leaderboard"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
+            <ProtectedRoute user={user} authChecked={authChecked}>
               <LeaderboardRoute user={user} />
             </ProtectedRoute>
           }
@@ -2212,10 +2136,7 @@ function AppInner() {
         <Route
           path="/verification"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
+            <ProtectedRoute user={user} authChecked={authChecked}>
               <Verification user={user} />
             </ProtectedRoute>
           }
@@ -2224,10 +2145,7 @@ function AppInner() {
         <Route
           path="/wallet"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
+            <ProtectedRoute user={user} authChecked={authChecked}>
               <Wallet user={user} />
             </ProtectedRoute>
           }
@@ -2236,10 +2154,7 @@ function AppInner() {
         <Route
           path="/invitation"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
+            <ProtectedRoute user={user} authChecked={authChecked}>
               <Invitation user={user} />
             </ProtectedRoute>
           }
@@ -2275,10 +2190,7 @@ function AppInner() {
         <Route
           path="/support/contact"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
+            <ProtectedRoute user={user} authChecked={authChecked}>
               <ContactSupport user={user} />
             </ProtectedRoute>
           }
@@ -2287,10 +2199,7 @@ function AppInner() {
         <Route
           path="/support/tickets"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
+            <ProtectedRoute user={user} authChecked={authChecked}>
               <SupportTickets user={user} />
             </ProtectedRoute>
           }
@@ -2299,10 +2208,7 @@ function AppInner() {
         <Route
           path="/support/tickets/:id"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
+            <ProtectedRoute user={user} authChecked={authChecked}>
               <SupportTicketDetail user={user} />
             </ProtectedRoute>
           }
@@ -2311,10 +2217,7 @@ function AppInner() {
         <Route
           path="/support/report"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
+            <ProtectedRoute user={user} authChecked={authChecked}>
               <ReportCenter user={user} />
             </ProtectedRoute>
           }
@@ -2323,10 +2226,7 @@ function AppInner() {
         <Route
           path="/support/disputes"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
+            <ProtectedRoute user={user} authChecked={authChecked}>
               <DisputeCenter user={user} />
             </ProtectedRoute>
           }
@@ -2335,10 +2235,7 @@ function AppInner() {
         <Route
           path="/support/appeals"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
+            <ProtectedRoute user={user} authChecked={authChecked}>
               <AppealsPage user={user} />
             </ProtectedRoute>
           }
@@ -2347,10 +2244,7 @@ function AppInner() {
         <Route
           path="/support/feedback"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
+            <ProtectedRoute user={user} authChecked={authChecked}>
               <FeedbackPage user={user} />
             </ProtectedRoute>
           }
@@ -2376,10 +2270,7 @@ function AppInner() {
         <Route
           path="/shop/checkout"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
+            <ProtectedRoute user={user} authChecked={authChecked}>
               <CheckoutPage user={user} />
             </ProtectedRoute>
           }
@@ -2388,10 +2279,7 @@ function AppInner() {
         <Route
           path="/shop/orders"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
+            <ProtectedRoute user={user} authChecked={authChecked}>
               <MyOrders />
             </ProtectedRoute>
           }
@@ -2400,10 +2288,7 @@ function AppInner() {
         <Route
           path="/shop/orders/:orderId"
           element={
-            <ProtectedRoute
-              user={user}
-              authChecked={authChecked}
-            >
+            <ProtectedRoute user={user} authChecked={authChecked}>
               <SmartOrderRoute user={user} />
             </ProtectedRoute>
           }
@@ -2430,15 +2315,9 @@ function AppInner() {
           path="/admin"
           element={
             admin ? (
-              <Navigate
-                to={getAdminHome(admin)}
-                replace
-              />
+              <Navigate to={getAdminHome(admin)} replace />
             ) : (
-              <Navigate
-                to="/admin/login"
-                replace
-              />
+              <Navigate to="/admin/login" replace />
             )
           }
         />
@@ -2447,10 +2326,7 @@ function AppInner() {
           path="/admin/login"
           element={
             admin ? (
-              <Navigate
-                to={getAdminHome(admin)}
-                replace
-              />
+              <Navigate to={getAdminHome(admin)} replace />
             ) : (
               <AdminLogin setAdmin={setAdmin} />
             )
@@ -2460,10 +2336,7 @@ function AppInner() {
         <Route
           path="/admin/dashboard"
           element={
-            <AdminProtectedRoute
-              admin={admin}
-              role="super_admin"
-            >
+            <AdminProtectedRoute admin={admin} role="super_admin">
               <AdminDashboard admin={admin} />
             </AdminProtectedRoute>
           }
@@ -2472,10 +2345,7 @@ function AppInner() {
         <Route
           path="/admin/dashboard/:tab"
           element={
-            <AdminProtectedRoute
-              admin={admin}
-              role="super_admin"
-            >
+            <AdminProtectedRoute admin={admin} role="super_admin">
               <AdminDashboard admin={admin} />
             </AdminProtectedRoute>
           }
@@ -2484,10 +2354,7 @@ function AppInner() {
         <Route
           path="/admin/manager"
           element={
-            <AdminProtectedRoute
-              admin={admin}
-              role="admin"
-            >
+            <AdminProtectedRoute admin={admin} role="admin">
               <ManagerDashboard admin={admin} />
             </AdminProtectedRoute>
           }
@@ -2496,10 +2363,7 @@ function AppInner() {
         <Route
           path="/admin/manager/:tab"
           element={
-            <AdminProtectedRoute
-              admin={admin}
-              role="admin"
-            >
+            <AdminProtectedRoute admin={admin} role="admin">
               <ManagerDashboard admin={admin} />
             </AdminProtectedRoute>
           }
@@ -2508,10 +2372,7 @@ function AppInner() {
         <Route
           path="/admin/finance"
           element={
-            <AdminProtectedRoute
-              admin={admin}
-              role="finance_admin"
-            >
+            <AdminProtectedRoute admin={admin} role="finance_admin">
               <FinanceDashboard admin={admin} />
             </AdminProtectedRoute>
           }
@@ -2520,10 +2381,7 @@ function AppInner() {
         <Route
           path="/admin/finance/:tab"
           element={
-            <AdminProtectedRoute
-              admin={admin}
-              role="finance_admin"
-            >
+            <AdminProtectedRoute admin={admin} role="finance_admin">
               <FinanceDashboard admin={admin} />
             </AdminProtectedRoute>
           }
@@ -2532,10 +2390,7 @@ function AppInner() {
         <Route
           path="/admin/moderator"
           element={
-            <AdminProtectedRoute
-              admin={admin}
-              role="content_moderator"
-            >
+            <AdminProtectedRoute admin={admin} role="content_moderator">
               <ModeratorDashboard admin={admin} />
             </AdminProtectedRoute>
           }
@@ -2544,10 +2399,7 @@ function AppInner() {
         <Route
           path="/admin/moderator/:tab"
           element={
-            <AdminProtectedRoute
-              admin={admin}
-              role="content_moderator"
-            >
+            <AdminProtectedRoute admin={admin} role="content_moderator">
               <ModeratorDashboard admin={admin} />
             </AdminProtectedRoute>
           }
@@ -2556,10 +2408,7 @@ function AppInner() {
         <Route
           path="/admin/support"
           element={
-            <AdminProtectedRoute
-              admin={admin}
-              role="support_admin"
-            >
+            <AdminProtectedRoute admin={admin} role="support_admin">
               <SupportDashboard admin={admin} />
             </AdminProtectedRoute>
           }
@@ -2568,10 +2417,7 @@ function AppInner() {
         <Route
           path="/admin/support/:tab"
           element={
-            <AdminProtectedRoute
-              admin={admin}
-              role="support_admin"
-            >
+            <AdminProtectedRoute admin={admin} role="support_admin">
               <SupportDashboard admin={admin} />
             </AdminProtectedRoute>
           }
@@ -2581,12 +2427,7 @@ function AppInner() {
 
         <Route
           path="*"
-          element={
-            <Navigate
-              to="/"
-              replace
-            />
-          }
+          element={<Navigate to="/" replace />}
         />
       </Routes>
     </>
