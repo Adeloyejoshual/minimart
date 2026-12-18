@@ -585,7 +585,7 @@ export default function CartPage({ user }) {
      CALCULATIONS
   ════════════════════════════════════════════════════════ */
   const {
-    subtotal, totalSavings, itemCount,
+    subtotal, totalSavings, itemCount, total, deliveryFee, hasFreeDelivery,
   } = useMemo(() => {
     const sub = items.reduce((s, i) => s + (Number(i.price) * i.qty), 0);
     const sav = items.reduce((s, i) => {
@@ -595,11 +595,18 @@ export default function CartPage({ user }) {
     }, 0);
     const count = items.reduce((s, i) => s + i.qty, 0);
 
+    const freeDeliveryThreshold = 50_000;
+    const free  = sub >= freeDeliveryThreshold;
+    const fee   = free ? 0 : 1_500;
+    const grand = sub + fee;
+
     return {
-      subtotal     : sub,
-      total        : sub,
-      totalSavings : sav,
-      itemCount    : count,
+      subtotal        : sub,
+      totalSavings    : sav,
+      itemCount       : count,
+      total           : grand,
+      deliveryFee     : fee,
+      hasFreeDelivery : free,
     };
   }, [items]);
 
@@ -654,6 +661,31 @@ export default function CartPage({ user }) {
       {/* Items */}
       {!loading && items.length > 0 && (
         <>
+          {!hasFreeDelivery && (
+            <div className="cp-free-shipping-banner">
+              <span className="cp-free-shipping-banner__icon">{Icon.truck}</span>
+              <div className="cp-free-shipping-banner__body">
+                <p className="cp-free-shipping-banner__title">
+                  Add <strong>{formatPrice(50_000 - subtotal)}</strong> more for FREE delivery
+                </p>
+                <div className="cp-free-shipping-bar">
+                  <div className="cp-free-shipping-bar__fill" style={{ width: `${Math.min(100, (subtotal / 50_000) * 100)}%` }} />
+                </div>
+              </div>
+            </div>
+          )}
+
+          {hasFreeDelivery && (
+            <div className="cp-free-shipping-banner cp-free-shipping-banner--achieved">
+              <span className="cp-free-shipping-banner__icon">🎉</span>
+              <div className="cp-free-shipping-banner__body">
+                <p className="cp-free-shipping-banner__title">
+                  <strong>You qualify for FREE delivery!</strong>
+                </p>
+              </div>
+            </div>
+          )}
+
           <div className="cp-items">
             {items.map((item) => (
               <CartItem
@@ -688,6 +720,13 @@ export default function CartPage({ user }) {
                 <span>−{formatPrice(totalSavings)}</span>
               </div>
             )}
+
+            <div className="cp-summary__row">
+              <span>Delivery fee</span>
+              <span className={hasFreeDelivery ? "cp-summary__free" : ""}>
+                {hasFreeDelivery ? "FREE" : formatPrice(deliveryFee)}
+              </span>
+            </div>
 
             <div className="cp-summary__divider" />
 
