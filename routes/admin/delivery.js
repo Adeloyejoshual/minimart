@@ -179,6 +179,25 @@ async function writeHistory(
 }
 
 /* ══════════════════════════════════════════════════════════════
+   GET /agents
+   Active delivery agents available for an admin dispatch.
+══════════════════════════════════════════════════════════════ */
+router.get("/agents", async (_req, res) => {
+  try {
+    const { rows: agents } = await pool.query(
+      `SELECT id, name, phone, vehicle_type, zone
+       FROM public.delivery_agents
+       WHERE is_active = true
+       ORDER BY name ASC`
+    );
+    return res.json({ success: true, data: { agents } });
+  } catch (err) {
+    console.error("[admin/delivery] GET /agents:", err.message);
+    return res.status(500).json({ success: false, message: "Failed to load delivery agents" });
+  }
+});
+
+/* ══════════════════════════════════════════════════════════════
    GET /pending-dispatch
    ─────────────────────────────────────────────────────────────
    All sub-orders with status = 'shipped' needing agent assignment.
