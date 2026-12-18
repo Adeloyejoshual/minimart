@@ -2,15 +2,16 @@
  * src/pages/Shop/OrderTracking.jsx
  * Route: /shop/orders/:orderId
  *
- * v2 — Tracking ID support
+ * v3 — Complete Production Refactor
  * ─────────────────────────────────────────────────────
  * ✓ Accepts both ORD-XXXXXXXX and UUID in URL
- * ✓ Debug logging for API calls in dev
- * ✓ Better error messages for common failures
- * ✓ Retry payment sends tracking_id (not UUID)
- * ✓ Cancel sends tracking_id (not UUID)
- * ✓ Back button goes to previous page (navigate(-1))
- * ✓ All v1 features preserved
+ * ✓ Safe polling (network errors during silent refresh don't unmount the order)
+ * ✓ Smart history back button with fallback to /shop/orders
+ * ✓ Accurate payment status indicators (Pending, Paid, Failed)
+ * ✓ Delivered status correctly renders as completed (not "In progress")
+ * ✓ Support for multiple seller message links
+ * ✓ Keyboard accessibility (Escape key closes cancel modal)
+ * ✓ Memory-safe timeouts for copy and toast states
  */
 
 import { useState, useEffect, useCallback, useRef, useMemo } from "react";
@@ -19,7 +20,7 @@ import axios from "axios";
 import "./styles/OrderTracking.css";
 
 /* ═══════════════════════════════════════════════════════════════
-   CONFIG
+   CONFIG & CONSTANTS
 ═══════════════════════════════════════════════════════════════ */
 const API = `${import.meta.env.VITE_API_BASE_URL}/api`;
 
@@ -34,7 +35,6 @@ const authHeader = () => ({
 const fmt = (n) => `₦${Number(n || 0).toLocaleString("en-NG")}`;
 
 const REFRESH_INTERVAL_MS = 30_000;
-
 const IS_DEV = import.meta.env.DEV;
 
 const DELIVERY_TRACKING_BASE_URL =
@@ -42,35 +42,31 @@ const DELIVERY_TRACKING_BASE_URL =
 
 function getDeliveryTrackingUrl(trackingId) {
   if (!trackingId) return null;
-
   const path = `/track/${encodeURIComponent(trackingId)}`;
-
   return DELIVERY_TRACKING_BASE_URL
     ? `${DELIVERY_TRACKING_BASE_URL}${path}`
     : path;
 }
 
-/* ═══════════════════════════════════════════════════════════════
-   STATUS STEPS
-═══════════════════════════════════════════════════════════════ */
 const STATUS_STEPS = [
-  { key: "pending",    label: "Order Placed",      subtitle: "Waiting for payment confirmation" },
-  { key: "confirmed",  label: "Order Confirmed",   subtitle: "Payment received — seller notified" },
-  { key: "processing", label: "Preparing",         subtitle: "Seller is packing your items" },
-  { key: "shipped",    label: "Out for Delivery",  subtitle: "Loemart Express has your order" },
-  { key: "delivered",  label: "Delivered",          subtitle: "Enjoy your order!" },
+  { key: "pending",    label: "Order Placed",     subtitle: "Waiting for payment confirmation" },
+  { key: "confirmed",  label: "Order Confirmed",  subtitle: "Payment received — seller notified" },
+  { key: "processing", label: "Preparing",        subtitle: "Seller is packing your items" },
+  { key: "shipped",    label: "Out for Delivery", subtitle: "Loemart Express has your order" },
+  { key: "delivered",  label: "Delivered",         subtitle: "Enjoy your order!" },
 ];
 
 const COD_STATUS_STEPS = [
-  { key: "pending",    label: "Order Placed",      subtitle: "Order confirmed — awaiting seller" },
-  { key: "confirmed",  label: "Order Accepted",    subtitle: "Seller has accepted your order" },
-  { key: "processing", label: "Preparing",         subtitle: "Seller is packing your items" },
-  { key: "shipped",    label: "Out for Delivery",  subtitle: "Rider is on the way — pay on arrival" },
-  { key: "delivered",  label: "Delivered",          subtitle: "Enjoy your order!" },
+  { key: "pending",    label: "Order Placed",     subtitle: "Order confirmed — awaiting seller" },
+  { key: "confirmed",  label: "Order Accepted",   subtitle: "Seller has accepted your order" },
+  { key: "processing", label: "Preparing",        subtitle: "Seller is packing your items" },
+  { key: "shipped",    label: "Out for Delivery", subtitle: "Rider is on the way — pay on arrival" },
+  { key: "delivered",  label: "Delivered",         subtitle: "Enjoy your order!" },
 ];
 
-const ACTIVE_STATUSES     = new Set(["pending", "confirmed", "processing", "shipped"]);
+const ACTIVE_STATUSES = new Set(["pending", "confirmed", "processing", "shipped"]);
 const CANCELLABLE_STATUSES = new Set(["pending", "confirmed"]);
+const TERMINAL_DELIVERY_STATUSES = new Set(["delivered", "failed", "cancelled"]);
 
 /* ═══════════════════════════════════════════════════════════════
    SVG ICONS
@@ -166,9 +162,6 @@ const Icon = {
   ),
 };
 
-/* ═══════════════════════════════════════════════════════════════
-   TIME HELPERS
-═══════════════════════════════════════════════════════════════ */
 function formatDate(date) {
   if (!date) return "";
   return new Date(date).toLocaleDateString("en-NG", {
@@ -178,13 +171,15 @@ function formatDate(date) {
 }
 
 /* ═══════════════════════════════════════════════════════════════
-   LOADING SKELETON
+   SUBCOMPONENTS
 ═══════════════════════════════════════════════════════════════ */
-function LoadingSkeleton() {
+function LoadingSkeleton({ onBack }) {
   return (
     <div className="otp-wrapper">
       <div className="otp-topbar">
-        <button className="otp-back" aria-label="Back"><Icon.ArrowLeft /></button>
+        <button type="button" className="otp-back" onClick={onBack} aria-label="Go back">
+          <Icon.ArrowLeft />
+        </button>
         <div className="otp-topbar__title-block">
           <div className="otp-skel otp-skel--title" />
           <div className="otp-skel otp-skel--subtitle" />
@@ -199,12 +194,14 @@ function LoadingSkeleton() {
   );
 }
 
-/* ═══════════════════════════════════════════════════════════════
-   ERROR STATE
-═══════════════════════════════════════════════════════════════ */
-function ErrorState({ message, debug, onRetry }) {
+function ErrorState({ message, debug, onRetry, onBack }) {
   return (
     <div className="otp-wrapper">
+      <div className="otp-topbar">
+        <button type="button" className="otp-back" onClick={onBack} aria-label="Go back">
+          <Icon.ArrowLeft />
+        </button>
+      </div>
       <div className="otp-error-state">
         <div className="otp-error-state__icon"><Icon.Alert size={40} /></div>
         <h2 className="otp-error-state__title">Something went wrong</h2>
@@ -229,12 +226,10 @@ function ErrorState({ message, debug, onRetry }) {
   );
 }
 
-/* ═══════════════════════════════════════════════════════════════
-   STATUS TIMELINE
-═══════════════════════════════════════════════════════════════ */
 function StatusTimeline({ currentStatus, isCOD, timestamps = {} }) {
   const steps = isCOD ? COD_STATUS_STEPS : STATUS_STEPS;
   const isCancelled = currentStatus === "cancelled";
+  const isDelivered = currentStatus === "delivered";
   const currentIdx = isCancelled ? -1 : steps.findIndex((s) => s.key === currentStatus);
 
   return (
@@ -246,21 +241,33 @@ function StatusTimeline({ currentStatus, isCOD, timestamps = {} }) {
       )}
 
       {!isCancelled && steps.map((step, idx) => {
-        const isPast    = idx < currentIdx;
-        const isCurrent = idx === currentIdx;
-        const isFuture  = idx > currentIdx;
+        const isPast = isDelivered ? true : idx < currentIdx;
+        const isCurrent = isDelivered ? false : idx === currentIdx;
+        const isFuture = isDelivered ? false : idx > currentIdx;
         const timestamp = timestamps[step.key];
 
         return (
-          <div key={step.key} className={`otp-step ${isPast ? "otp-step--past" : ""} ${isCurrent ? "otp-step--current" : ""} ${isFuture ? "otp-step--future" : ""}`}>
+          <div
+            key={step.key}
+            className={`otp-step ${isPast ? "otp-step--past" : ""} ${isCurrent ? "otp-step--current" : ""} ${isFuture ? "otp-step--future" : ""}`}
+          >
             <div className="otp-step__marker">
-              {isPast ? <Icon.Check size={12} /> : <span className="otp-step__number">{idx + 1}</span>}
+              {isPast ? (
+                <Icon.Check size={12} />
+              ) : (
+                <span className="otp-step__number">{idx + 1}</span>
+              )}
             </div>
+
             {idx < steps.length - 1 && <div className="otp-step__line" />}
+
             <div className="otp-step__body">
               <div className="otp-step__label">
                 {step.label}
                 {isCurrent && <span className="otp-step__badge">In progress</span>}
+                {isDelivered && idx === steps.length - 1 && (
+                  <span className="otp-step__badge otp-step__badge--success">Completed</span>
+                )}
               </div>
               <p className="otp-step__subtitle">{step.subtitle}</p>
               {timestamp && <p className="otp-step__time">{formatDate(timestamp)}</p>}
@@ -272,9 +279,6 @@ function StatusTimeline({ currentStatus, isCOD, timestamps = {} }) {
   );
 }
 
-/* ═══════════════════════════════════════════════════════════════
-   ORDER ITEMS LIST
-═══════════════════════════════════════════════════════════════ */
 function deliveryStatusLabel(status) {
   const labels = {
     pending: "Awaiting pickup",
@@ -296,6 +300,10 @@ function DeliveryTrackingCard({ orders }) {
   const deliveries = (orders ?? []).filter((item) => item.delivery_tracking_id);
   if (!deliveries.length) return null;
 
+  const hasActiveDelivery = deliveries.some(
+    (d) => !TERMINAL_DELIVERY_STATUSES.has(d.delivery_status)
+  );
+
   return (
     <div className="otp-live-deliveries">
       <div className="otp-live-deliveries__heading">
@@ -303,9 +311,11 @@ function DeliveryTrackingCard({ orders }) {
           <p className="otp-live-deliveries__eyebrow">Loemart Delivery</p>
           <h2 className="otp-live-deliveries__title">Track your delivery</h2>
         </div>
-        <span className="otp-section-header__badge">
-          <span className="otp-live-dot" /> Live
-        </span>
+        {hasActiveDelivery && (
+          <span className="otp-section-header__badge">
+            <span className="otp-live-dot" /> Live
+          </span>
+        )}
       </div>
 
       <div className="otp-live-deliveries__list">
@@ -394,8 +404,13 @@ function OrderItemsList({ orders }) {
             <div key={item.id} className="otp-item">
               <div className="otp-item__img">
                 {item.image ? (
-                  <img src={item.image} alt={item.product_name ?? "Product"}
-                    onError={(e) => { e.currentTarget.style.display = "none"; }} />
+                  <img
+                    src={item.image}
+                    alt={item.product_name ?? "Product"}
+                    onError={(e) => {
+                      e.currentTarget.style.display = "none";
+                    }}
+                  />
                 ) : (
                   <Icon.Package size={22} />
                 )}
@@ -419,113 +434,129 @@ function OrderItemsList({ orders }) {
 ═══════════════════════════════════════════════════════════════ */
 export default function OrderTracking() {
   const { orderId } = useParams();
-  const navigate    = useNavigate();
+  const navigate = useNavigate();
 
-  const [order,          setOrder]          = useState(null);
-  const [loading,        setLoading]        = useState(true);
-  const [error,          setError]          = useState(null);
-  const [errorDebug,     setErrorDebug]     = useState(null);
-  const [copied,         setCopied]         = useState(false);
-  const [cancelling,     setCancelling]     = useState(false);
-  const [retrying,       setRetrying]       = useState(false);
-  const [refreshing,     setRefreshing]     = useState(false);
-  const [confirmCancel,  setConfirmCancel]  = useState(false);
-  const [toast,          setToast]          = useState(null);
+  const [order, setOrder] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState(null);
+  const [errorDebug, setErrorDebug] = useState(null);
+  const [copied, setCopied] = useState(false);
+  const [cancelling, setCancelling] = useState(false);
+  const [retrying, setRetrying] = useState(false);
+  const [refreshing, setRefreshing] = useState(false);
+  const [confirmCancel, setConfirmCancel] = useState(false);
+  const [toast, setToast] = useState(null);
 
-  const pollerRef  = useRef(null);
+  const pollerRef = useRef(null);
   const mountedRef = useRef(true);
+  const toastTimeoutRef = useRef(null);
+  const copyTimeoutRef = useRef(null);
 
-  /* ══════════════════════════════════════════════════
-     FETCH ORDER
-     ─────────────────────────────────────────────
-     The URL param (orderId) can be:
-       • ORD-1F9DFB89   (tracking ID)
-       • 1f9dfb89-...   (UUID)
-
-     Both are accepted by the backend resolver.
-  ══════════════════════════════════════════════════ */
-  const fetchOrder = useCallback(async (silent = false) => {
-    if (!silent) setLoading(true);
-    if (silent) setRefreshing(true);
-    setError(null);
-    setErrorDebug(null);
-
-    const url = `${API}/checkout/orders/${encodeURIComponent(orderId)}`;
-
-    if (IS_DEV) {
-      console.log("[OrderTracking] Fetching:", url);
+  /* ── Universal smart back navigation ── */
+  const handleBack = useCallback(() => {
+    if (window.history.state?.idx > 0) {
+      navigate(-1);
+    } else {
+      navigate("/shop/orders", { replace: true });
     }
+  }, [navigate]);
 
-    try {
-      const { data } = await axios.get(url, {
-        headers: authHeader(),
-        timeout: 15_000,
-      });
+  /* ── Toast notification ── */
+  const showToast = useCallback((msg, type = "info") => {
+    if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
+    setToast({ msg, type });
+    toastTimeoutRef.current = setTimeout(() => {
+      if (mountedRef.current) setToast(null);
+    }, 3000);
+  }, []);
 
-      if (!mountedRef.current) return;
+  /* ── Fetch Order ── */
+  const fetchOrder = useCallback(
+    async (silent = false) => {
+      if (!silent) setLoading(true);
+      if (silent) setRefreshing(true);
 
-      const orderData = data.data ?? data;
+      const url = `${API}/checkout/orders/${encodeURIComponent(orderId)}`;
 
       if (IS_DEV) {
-        console.log("[OrderTracking] Loaded:", {
-          id         : orderData.id,
-          tracking_id: orderData.tracking_id,
-          status     : orderData.status,
+        console.log("[OrderTracking] Fetching:", url);
+      }
+
+      try {
+        const { data } = await axios.get(url, {
+          headers: authHeader(),
+          timeout: 15_000,
         });
+
+        if (!mountedRef.current) return;
+
+        const orderData = data.data ?? data;
+
+        if (IS_DEV) {
+          console.log("[OrderTracking] Loaded:", {
+            id: orderData.id,
+            tracking_id: orderData.tracking_id,
+            status: orderData.status,
+          });
+        }
+
+        setOrder(orderData);
+        setError(null);
+        setErrorDebug(null);
+      } catch (err) {
+        if (!mountedRef.current) return;
+
+        const status = err.response?.status;
+        const message = err.response?.data?.message ?? err.message;
+
+        console.error("[OrderTracking] Fetch failed:", { url, status, message, orderId });
+
+        if (status === 401) {
+          setError("Please log in to view this order");
+          navigate("/auth", { state: { from: `/shop/orders/${orderId}` } });
+          return;
+        }
+
+        // If background silent polling fails, keep the current order visible
+        if (silent && order) {
+          return;
+        }
+
+        if (status === 404) {
+          setError("Order not found");
+          setErrorDebug({
+            hint: "The order ID in the URL may not match any order in your account.",
+            urlParam: orderId,
+            status,
+          });
+        } else {
+          setError(message ?? "Could not load order details.");
+          setErrorDebug({ url, status, message });
+        }
+      } finally {
+        if (mountedRef.current) {
+          setLoading(false);
+          setRefreshing(false);
+        }
       }
+    },
+    [orderId, navigate, order]
+  );
 
-      setOrder(orderData);
-    } catch (err) {
-      if (!mountedRef.current) return;
-
-      const status  = err.response?.status;
-      const message = err.response?.data?.message ?? err.message;
-
-      console.error("[OrderTracking] fetch failed:", {
-        url, status, message,
-        orderId,
-      });
-
-      /*
-       * Provide helpful error messages based on the failure type.
-       * The most common issue: the URL uses a format the backend
-       * doesn't recognize (e.g., LM-20260811-20D81 instead of
-       * ORD-20D81F16).
-       */
-      if (status === 404) {
-        setError("Order not found");
-        setErrorDebug({
-          hint    : "The order ID in the URL may not match any order in your account.",
-          urlParam: orderId,
-          status,
-        });
-      } else if (status === 401) {
-        setError("Please log in to view this order");
-        navigate("/auth", { state: { from: `/shop/orders/${orderId}` } });
-        return;
-      } else {
-        setError(message ?? "Could not load order details.");
-        setErrorDebug({ url, status, message });
-      }
-    } finally {
-      if (mountedRef.current) {
-        setLoading(false);
-        setRefreshing(false);
-      }
-    }
-  }, [orderId, navigate]);
-
-  /* ── Mount + unmount ── */
+  /* ── Mount / Unmount / Cleanup ── */
   useEffect(() => {
     mountedRef.current = true;
-    fetchOrder();
+    fetchOrder(false);
+
     return () => {
       mountedRef.current = false;
       if (pollerRef.current) clearInterval(pollerRef.current);
+      if (toastTimeoutRef.current) clearTimeout(toastTimeoutRef.current);
+      if (copyTimeoutRef.current) clearTimeout(copyTimeoutRef.current);
     };
-  }, [fetchOrder]);
+  }, [orderId]); // Only refetch when orderId param changes
 
-  /* ── Auto-refresh while active ── */
+  /* ── Background Poller ── */
   useEffect(() => {
     if (!order) return;
     if (pollerRef.current) clearInterval(pollerRef.current);
@@ -541,20 +572,27 @@ export default function OrderTracking() {
     };
   }, [order?.status, fetchOrder]);
 
-  /* ── Toast ── */
-  const showToast = useCallback((msg, type = "info") => {
-    setToast({ msg, type });
-    setTimeout(() => { if (mountedRef.current) setToast(null); }, 3000);
-  }, []);
+  /* ── Modal Escape Key Listener ── */
+  useEffect(() => {
+    if (!confirmCancel) return;
+    const handleKeyDown = (e) => {
+      if (e.key === "Escape" && !cancelling) setConfirmCancel(false);
+    };
+    window.addEventListener("keydown", handleKeyDown);
+    return () => window.removeEventListener("keydown", handleKeyDown);
+  }, [confirmCancel, cancelling]);
 
-  /* ── Copy tracking ID ── */
+  /* ── Copy Tracking ID ── */
   const handleCopyId = useCallback(async () => {
     const id = order?.tracking_id ?? orderId;
     try {
       await navigator.clipboard.writeText(id);
       setCopied(true);
       showToast("Tracking ID copied!", "success");
-      setTimeout(() => setCopied(false), 2000);
+      if (copyTimeoutRef.current) clearTimeout(copyTimeoutRef.current);
+      copyTimeoutRef.current = setTimeout(() => {
+        if (mountedRef.current) setCopied(false);
+      }, 2000);
     } catch {
       showToast("Failed to copy", "error");
     }
@@ -562,12 +600,8 @@ export default function OrderTracking() {
 
   /* ── Share ── */
   const handleShare = useCallback(async () => {
-    /*
-     * Always share the tracking ID URL, not the current URL
-     * (which might contain a UUID from an old link).
-     */
     const trackId = order?.tracking_id ?? orderId;
-    const url   = `${window.location.origin}/shop/orders/${trackId}`;
+    const url = `${window.location.origin}/shop/orders/${encodeURIComponent(trackId)}`;
     const title = `My Loemart Order — ${trackId}`;
 
     try {
@@ -582,15 +616,9 @@ export default function OrderTracking() {
     }
   }, [order, orderId, showToast]);
 
-  /* ── Retry payment ── */
+  /* ── Retry Payment ── */
   const handleRetryPayment = useCallback(async () => {
     setRetrying(true);
-
-    /*
-     * Send the tracking_id from the loaded order (not the URL param)
-     * because the backend resolver accepts both formats.
-     * Using tracking_id is more reliable.
-     */
     const id = order?.tracking_id ?? order?.id ?? orderId;
 
     try {
@@ -614,10 +642,9 @@ export default function OrderTracking() {
     }
   }, [order, orderId, showToast]);
 
-  /* ── Cancel order ── */
+  /* ── Cancel Order ── */
   const handleCancelOrder = useCallback(async () => {
     setCancelling(true);
-
     const id = order?.tracking_id ?? order?.id ?? orderId;
 
     try {
@@ -628,30 +655,32 @@ export default function OrderTracking() {
       );
       showToast("Order cancelled successfully", "success");
       setConfirmCancel(false);
-      await fetchOrder();
+      await fetchOrder(false);
     } catch (err) {
       showToast(
         err.response?.data?.message ?? "Could not cancel order. Contact support.",
         "error"
       );
     } finally {
-      setCancelling(false);
+      if (mountedRef.current) setCancelling(false);
     }
   }, [order, orderId, fetchOrder, showToast]);
 
-  /* ── Derived data ── */
-  const isCOD        = order?.payment_method === "CASH_ON_DELIVERY";
-  const isPaidPending = !isCOD && order?.payment_status !== "paid";
-  const canCancel    = order && CANCELLABLE_STATUSES.has(order.status);
+  /* ── Derived Data ── */
+  const isCOD = order?.payment_method === "CASH_ON_DELIVERY";
+  const isPaid = order?.payment_status === "paid";
+  const isCancelled = order?.status === "cancelled";
+  const isPaidPending = !isCOD && !isPaid && !isCancelled;
+  const canCancel = order && CANCELLABLE_STATUSES.has(order.status);
 
   const timestamps = useMemo(() => {
     if (!order) return {};
     return {
-      pending   : order.created_at,
-      confirmed : order.confirmed_at,
+      pending: order.created_at,
+      confirmed: order.confirmed_at,
       processing: order.processing_at,
-      shipped   : order.shipped_at,
-      delivered : order.delivered_at,
+      shipped: order.shipped_at,
+      delivered: order.delivered_at,
     };
   }, [order]);
 
@@ -660,13 +689,52 @@ export default function OrderTracking() {
     return order.orders.reduce((sum, sub) => sum + (sub.items?.length ?? 0), 0);
   }, [order]);
 
-  /* ── Loading / error / empty ── */
-  if (loading) return <LoadingSkeleton />;
-  if (error)   return <ErrorState message={error} debug={errorDebug} onRetry={fetchOrder} />;
-  if (!order)  return <ErrorState message="Order not found" onRetry={fetchOrder} />;
+  const uniqueSellers = useMemo(() => {
+    if (!order?.orders) return [];
+    const seen = new Set();
+    const list = [];
+    for (const sub of order.orders) {
+      if (sub.seller_id && !seen.has(sub.seller_id)) {
+        seen.add(sub.seller_id);
+        list.push({ id: sub.seller_id, name: sub.seller_name || "Seller" });
+      }
+    }
+    return list;
+  }, [order]);
 
-  /* Use the DB's tracking_id (authoritative), fall back to URL param */
+  /* ── Screen States ── */
+  if (loading) return <LoadingSkeleton onBack={handleBack} />;
+  if (error) {
+    return (
+      <ErrorState
+        message={error}
+        debug={errorDebug}
+        onRetry={() => fetchOrder(false)}
+        onBack={handleBack}
+      />
+    );
+  }
+  if (!order) {
+    return (
+      <ErrorState
+        message="Order not found"
+        onRetry={() => fetchOrder(false)}
+        onBack={handleBack}
+      />
+    );
+  }
+
   const trackingId = order.tracking_id ?? orderId;
+
+  // Payment summary labeling
+  let paymentBadgeText = "Paid Online";
+  if (isCOD) {
+    paymentBadgeText = isPaid ? "Paid on Delivery" : "Cash on Delivery";
+  } else if (order.payment_status === "failed") {
+    paymentBadgeText = "Payment Failed";
+  } else if (!isPaid) {
+    paymentBadgeText = "Payment Pending";
+  }
 
   return (
     <div className="otp-wrapper">
@@ -676,7 +744,7 @@ export default function OrderTracking() {
         <button
           type="button"
           className="otp-back"
-          onClick={() => navigate(-1)}
+          onClick={handleBack}
           aria-label="Go back"
         >
           <Icon.ArrowLeft />
@@ -687,8 +755,13 @@ export default function OrderTracking() {
             {flatItemCount} item{flatItemCount === 1 ? "" : "s"} · {formatDate(order.created_at)}
           </p>
         </div>
-        <button type="button" className="otp-refresh"
-          onClick={() => fetchOrder(true)} disabled={refreshing} aria-label="Refresh">
+        <button
+          type="button"
+          className="otp-refresh"
+          onClick={() => fetchOrder(true)}
+          disabled={refreshing}
+          aria-label="Refresh order status"
+        >
           <span className={refreshing ? "otp-refresh--spin" : ""}>
             <Icon.Refresh />
           </span>
@@ -704,13 +777,20 @@ export default function OrderTracking() {
             <p className="otp-tracking-card__value">{trackingId}</p>
           </div>
           <div className="otp-tracking-card__actions">
-            <button type="button"
+            <button
+              type="button"
               className={`otp-icon-btn ${copied ? "otp-icon-btn--done" : ""}`}
-              onClick={handleCopyId} aria-label="Copy tracking ID">
+              onClick={handleCopyId}
+              aria-label="Copy tracking ID"
+            >
               {copied ? <Icon.Check /> : <Icon.Copy />}
             </button>
-            <button type="button" className="otp-icon-btn"
-              onClick={handleShare} aria-label="Share order">
+            <button
+              type="button"
+              className="otp-icon-btn"
+              onClick={handleShare}
+              aria-label="Share order link"
+            >
               <Icon.Share />
             </button>
           </div>
@@ -724,8 +804,12 @@ export default function OrderTracking() {
               <p className="otp-alert__title">Payment Pending</p>
               <p className="otp-alert__msg">Complete your payment to activate this order.</p>
             </div>
-            <button type="button" className="otp-alert__action"
-              onClick={handleRetryPayment} disabled={retrying}>
+            <button
+              type="button"
+              className="otp-alert__action"
+              onClick={handleRetryPayment}
+              disabled={retrying}
+            >
               {retrying ? "Loading…" : "Pay Now"}
             </button>
           </div>
@@ -744,7 +828,11 @@ export default function OrderTracking() {
           )}
         </div>
         <div className="otp-section-body">
-          <StatusTimeline currentStatus={order.status} isCOD={isCOD} timestamps={timestamps} />
+          <StatusTimeline
+            currentStatus={order.status}
+            isCOD={isCOD}
+            timestamps={timestamps}
+          />
         </div>
 
         {/* ══ DELIVERY DETAILS ══ */}
@@ -793,7 +881,8 @@ export default function OrderTracking() {
         </div>
         <div className="otp-section-body">
           <div className="otp-price-row">
-            <span>Subtotal</span><span>{fmt(order.total_amount)}</span>
+            <span>Subtotal</span>
+            <span>{fmt(order.total_amount)}</span>
           </div>
           {Number(order.discount) > 0 && (
             <div className="otp-price-row otp-price-row--discount">
@@ -804,19 +893,29 @@ export default function OrderTracking() {
           <div className="otp-price-row">
             <span>Delivery Fee</span>
             <span>
-              {Number(order.delivery_fee) === 0
-                ? <span className="otp-free-tag">FREE</span>
-                : fmt(order.delivery_fee)}
+              {Number(order.delivery_fee || 0) === 0 ? (
+                <span className="otp-free-tag">FREE</span>
+              ) : (
+                fmt(order.delivery_fee)
+              )}
             </span>
           </div>
           <div className="otp-price-divider" />
           <div className="otp-price-row otp-price-row--total">
-            <span>{isCOD ? "Total (Pay on Delivery)" : "Total Paid"}</span>
+            <span>
+              {isCOD
+                ? isPaid
+                  ? "Total Paid (COD)"
+                  : "Total (Pay on Delivery)"
+                : isPaid
+                ? "Total Paid"
+                : "Total Amount"}
+            </span>
             <strong>{fmt(order.grand_total)}</strong>
           </div>
           <div className="otp-payment-badge">
             {isCOD ? <Icon.Cash /> : <Icon.CreditCard />}
-            {isCOD ? "Cash on Delivery" : "Paid Online"}
+            {paymentBadgeText}
           </div>
         </div>
 
@@ -824,19 +923,33 @@ export default function OrderTracking() {
         <div className="otp-actions-section">
           <h2 className="otp-actions-section__title">Need Help?</h2>
           <div className="otp-action-buttons">
-            <a href={`/support?orderId=${trackingId}`} className="otp-action-btn">
-              <Icon.HelpCircle /><span>Contact Support</span>
-            </a>
-            {order.orders?.[0]?.seller_id && (
-              <Link to={`/messages?sellerId=${order.orders[0].seller_id}&orderId=${trackingId}`}
-                className="otp-action-btn">
-                <Icon.MessageCircle /><span>Message Seller</span>
+            <Link
+              to={`/support?orderId=${encodeURIComponent(trackingId)}`}
+              className="otp-action-btn"
+            >
+              <Icon.HelpCircle />
+              <span>Contact Support</span>
+            </Link>
+
+            {uniqueSellers.map((seller) => (
+              <Link
+                key={seller.id}
+                to={`/messages?sellerId=${encodeURIComponent(seller.id)}&orderId=${encodeURIComponent(trackingId)}`}
+                className="otp-action-btn"
+              >
+                <Icon.MessageCircle />
+                <span>Message {uniqueSellers.length > 1 ? seller.name : "Seller"}</span>
               </Link>
-            )}
+            ))}
+
             {canCancel && (
-              <button type="button" className="otp-action-btn otp-action-btn--danger"
-                onClick={() => setConfirmCancel(true)}>
-                <Icon.X /><span>Cancel Order</span>
+              <button
+                type="button"
+                className="otp-action-btn otp-action-btn--danger"
+                onClick={() => setConfirmCancel(true)}
+              >
+                <Icon.X />
+                <span>Cancel Order</span>
               </button>
             )}
           </div>
@@ -844,25 +957,37 @@ export default function OrderTracking() {
 
       </div>
 
-      {/* ══ CANCEL MODAL ══ */}
+      {/* ══ CANCEL CONFIRMATION MODAL ══ */}
       {confirmCancel && (
-        <div className="otp-modal-overlay"
+        <div
+          className="otp-modal-overlay"
           onClick={() => !cancelling && setConfirmCancel(false)}
-          role="dialog" aria-modal="true">
+          role="dialog"
+          aria-modal="true"
+          aria-labelledby="otp-cancel-title"
+        >
           <div className="otp-modal" onClick={(e) => e.stopPropagation()}>
             <div className="otp-modal__icon"><Icon.Alert size={24} /></div>
-            <h3 className="otp-modal__title">Cancel this order?</h3>
+            <h3 id="otp-cancel-title" className="otp-modal__title">Cancel this order?</h3>
             <p className="otp-modal__msg">
               This action cannot be undone. If you've already been charged,
-              a refund will be processed within 3–5 business days.
+              a refund will be processed to your original payment method within 3–5 business days.
             </p>
             <div className="otp-modal__actions">
-              <button type="button" className="otp-btn otp-btn--secondary"
-                onClick={() => setConfirmCancel(false)} disabled={cancelling}>
+              <button
+                type="button"
+                className="otp-btn otp-btn--secondary"
+                onClick={() => setConfirmCancel(false)}
+                disabled={cancelling}
+              >
                 Keep Order
               </button>
-              <button type="button" className="otp-btn otp-btn--danger"
-                onClick={handleCancelOrder} disabled={cancelling}>
+              <button
+                type="button"
+                className="otp-btn otp-btn--danger"
+                onClick={handleCancelOrder}
+                disabled={cancelling}
+              >
                 {cancelling ? "Cancelling…" : "Yes, Cancel"}
               </button>
             </div>
