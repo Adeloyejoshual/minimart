@@ -9,6 +9,7 @@
  * ✓ Better error messages for common failures
  * ✓ Retry payment sends tracking_id (not UUID)
  * ✓ Cancel sends tracking_id (not UUID)
+ * ✓ Back button goes to previous page (navigate(-1))
  * ✓ All v1 features preserved
  */
 
@@ -440,7 +441,7 @@ export default function OrderTracking() {
      The URL param (orderId) can be:
        • ORD-1F9DFB89   (tracking ID)
        • 1f9dfb89-...   (UUID)
-     
+
      Both are accepted by the backend resolver.
   ══════════════════════════════════════════════════ */
   const fetchOrder = useCallback(async (silent = false) => {
@@ -672,8 +673,12 @@ export default function OrderTracking() {
 
       {/* ══ TOP BAR ══ */}
       <div className="otp-topbar">
-        <button type="button" className="otp-back"
-          onClick={() => navigate("/shop/orders")} aria-label="Back to orders">
+        <button
+          type="button"
+          className="otp-back"
+          onClick={() => navigate(-1)}
+          aria-label="Go back"
+        >
           <Icon.ArrowLeft />
         </button>
         <div className="otp-topbar__title-block">
