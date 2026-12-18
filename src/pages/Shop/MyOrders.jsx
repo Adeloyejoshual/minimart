@@ -4,17 +4,16 @@
  *
  * Order history page.
  *
- * v2 — Retry payment + loading states
+ * v3 — Complete Production Refactor
  * ─────────────────────────────────────────────────────
  * ✓ Tight 22-24px line spacing (Jumia density)
- * ✓ Status filter tabs with counts
- * ✓ Order cards with tracking ID, items, status, total
- * ✓ Complete Payment button with loading + inline error
- * ✓ Track navigates to /shop/orders/ORD-XXXX
- * ✓ Auto-refresh on tab focus
- * ✓ Refresh button
- * ✓ Empty state per filter
- * ✓ Loading skeleton
+ * ✓ Smart history back button with fallback to /shop
+ * ✓ Status filter tabs with dynamic counts & empty reset
+ * ✓ Resilient visibility polling (doesn't wipe UI on silent error)
+ * ✓ Accurate payment states (no "Payment Incomplete" on cancelled orders)
+ * ✓ Accessible card interaction (Enter & Space navigation)
+ * ✓ Complete Payment with loading states & inline error feedback
+ * ✓ Loading skeletons with ARIA busy attributes
  * ✓ Auth redirect if 401
  */
 
@@ -152,7 +151,9 @@ const Icon = {
 ═══════════════════════════════════════════════════════════════ */
 function formatShortDate(date) {
   if (!date) return "";
-  return new Date(date).toLocaleDateString("en-NG", {
+  const d = new Date(date);
+  if (Number.isNaN(d.getTime())) return "";
+  return d.toLocaleDateString("en-NG", {
     day: "numeric", month: "short", year: "numeric",
   });
 }
@@ -162,7 +163,7 @@ function formatShortDate(date) {
 ═══════════════════════════════════════════════════════════════ */
 function OrderSkeleton() {
   return (
-    <div className="mo-skel-card">
+    <div className="mo-skel-card" aria-hidden="true">
       <div className="mo-skel mo-skel--w60" />
       <div className="mo-skel mo-skel--w80" />
       <div className="mo-skel mo-skel--w40" />
@@ -173,7 +174,7 @@ function OrderSkeleton() {
 /* ═══════════════════════════════════════════════════════════════
    EMPTY STATE
 ═══════════════════════════════════════════════════════════════ */
-function EmptyState({ filter }) {
+function EmptyState({ filter, onResetFilter }) {
   const isFiltered = filter !== "all";
 
   return (
@@ -187,7 +188,15 @@ function EmptyState({ filter }) {
           ? "Try a different filter or check back later."
           : "When you place an order, it will appear here."}
       </p>
-      {!isFiltered && (
+      {isFiltered ? (
+        <button
+          type="button"
+          className="mo-btn mo-btn--secondary"
+          onClick={onResetFilter}
+        >
+          View All Orders
+        </button>
+      ) : (
         <Link to="/" className="mo-btn mo-btn--primary">
           Start Shopping
         </Link>
@@ -206,14 +215,18 @@ function OrderCard({ order, onRetryPayment, retryingId, retryError }) {
   const paymentCfg = PAYMENT_STATUS[order.payment_status] ?? PAYMENT_STATUS.pending;
 
   const isCOD         = order.payment_method === "CASH_ON_DELIVERY";
-  const isPaidPending = !isCOD && order.payment_status !== "paid";
+  const isPaid        = order.payment_status === "paid";
+  const isCancelled   = order.status === "cancelled";
+  const isPaidPending = !isCOD && !isPaid && !isCancelled;
+
   const trackingId    = order.tracking_id ?? order.id;
   const isRetrying    = retryingId === trackingId;
   const hasRetryError = retryError?.trackingId === trackingId;
+  const sellerCount   = Number(order.order_count || 1);
 
-  const handleTrack = () => {
-    navigate(`/shop/orders/${trackingId}`);
-  };
+  const handleTrack = useCallback(() => {
+    navigate(`/shop/orders/${encodeURIComponent(trackingId)}`);
+  }, [navigate, trackingId]);
 
   return (
     <div
@@ -221,7 +234,13 @@ function OrderCard({ order, onRetryPayment, retryingId, retryError }) {
       onClick={handleTrack}
       role="button"
       tabIndex={0}
-      onKeyDown={(e) => { if (e.key === "Enter") handleTrack(); }}
+      onKeyDown={(e) => {
+        if (e.key === "Enter" || e.key === " ") {
+          e.preventDefault();
+          handleTrack();
+        }
+      }}
+      aria-label={`Order ${trackingId}, status ${statusCfg.label}`}
     >
       {/* Row 1: Date + Status */}
       <div className="mo-card__top">
@@ -248,7 +267,7 @@ function OrderCard({ order, onRetryPayment, retryingId, retryError }) {
       <div className="mo-card__details">
         <div className="mo-card__detail">
           <Icon.Package size={12} />
-          <span>{order.order_count} seller{order.order_count === 1 ? "" : "s"}</span>
+          <span>{sellerCount} seller{sellerCount === 1 ? "" : "s"}</span>
         </div>
         {(order.city || order.state) && (
           <div className="mo-card__detail">
@@ -297,7 +316,7 @@ function OrderCard({ order, onRetryPayment, retryingId, retryError }) {
         </div>
       )}
 
-      {/* Retry error */}
+      {/* Retry error feedback */}
       {hasRetryError && (
         <div
           className="mo-card__retry-error"
@@ -327,11 +346,19 @@ export default function MyOrders() {
 
   const mountedRef = useRef(true);
 
+  /* ── Universal smart back navigation ── */
+  const handleBack = useCallback(() => {
+    if (window.history.state?.idx > 0) {
+      navigate(-1);
+    } else {
+      navigate("/shop", { replace: true });
+    }
+  }, [navigate]);
+
   /* ── Fetch orders ── */
   const fetchOrders = useCallback(async (silent = false) => {
     if (!silent) setLoading(true);
     else setRefreshing(true);
-    setError(null);
 
     try {
       const { data } = await axios.get(`${API}/checkout/orders`, {
@@ -341,11 +368,17 @@ export default function MyOrders() {
 
       if (!mountedRef.current) return;
       setOrders(data.data ?? []);
+      setError(null);
     } catch (err) {
       if (!mountedRef.current) return;
 
       if (err.response?.status === 401) {
         navigate("/auth", { state: { from: "/shop/orders" } });
+        return;
+      }
+
+      // If background silent refresh fails, keep existing loaded orders
+      if (silent && orders.length > 0) {
         return;
       }
 
@@ -356,12 +389,12 @@ export default function MyOrders() {
         setRefreshing(false);
       }
     }
-  }, [navigate]);
+  }, [navigate, orders.length]);
 
   /* ── Mount + visibility refresh ── */
   useEffect(() => {
     mountedRef.current = true;
-    fetchOrders();
+    fetchOrders(false);
 
     const onVisible = () => {
       if (document.visibilityState === "visible" && mountedRef.current) {
@@ -391,17 +424,13 @@ export default function MyOrders() {
       const link = data?.data?.paymentLink;
 
       if (link) {
-        /*
-         * Redirect to Flutterwave payment page.
-         * Don't clear retryingId — user is leaving the page.
-         * When they return (success or failure), the page
-         * refreshes and shows updated status.
-         */
         window.location.href = link;
       } else {
         throw new Error("No payment link received");
       }
     } catch (err) {
+      if (!mountedRef.current) return;
+
       const message =
         err.response?.data?.message ??
         err.message ??
@@ -437,11 +466,12 @@ export default function MyOrders() {
         <button
           type="button"
           className="mo-back"
-          onClick={() => navigate(-1)}
+          onClick={handleBack}
           aria-label="Go back"
         >
           <Icon.ArrowLeft />
         </button>
+
         <div className="mo-topbar__info">
           <h1 className="mo-topbar__title">My Orders</h1>
           {!loading && orders.length > 0 && (
@@ -450,12 +480,13 @@ export default function MyOrders() {
             </p>
           )}
         </div>
+
         <button
           type="button"
           className="mo-refresh"
           onClick={() => fetchOrders(true)}
           disabled={refreshing}
-          aria-label="Refresh"
+          aria-label="Refresh orders list"
         >
           <span className={refreshing ? "mo-refresh--spin" : ""}>
             <Icon.Refresh />
@@ -465,7 +496,7 @@ export default function MyOrders() {
 
       {/* ══ FILTER TABS ══ */}
       {!loading && orders.length > 0 && (
-        <div className="mo-tabs" role="tablist">
+        <div className="mo-tabs" role="tablist" aria-label="Order status filters">
           {FILTER_TABS.map((tab) => {
             const count  = tabCounts[tab.key] ?? 0;
             const active = filter === tab.key;
@@ -489,19 +520,19 @@ export default function MyOrders() {
         </div>
       )}
 
-      {/* ══ ERROR ══ */}
+      {/* ══ ERROR BANNER ══ */}
       {error && (
-        <div className="mo-error">
+        <div className="mo-error" role="alert">
           <Icon.Alert />
           <span>{error}</span>
-          <button type="button" onClick={() => fetchOrders()}>
+          <button type="button" onClick={() => fetchOrders(false)}>
             Retry
           </button>
         </div>
       )}
 
       {/* ══ CONTENT ══ */}
-      <div className="mo-content">
+      <div className="mo-content" aria-busy={loading}>
         {loading ? (
           <>
             <OrderSkeleton />
@@ -509,7 +540,10 @@ export default function MyOrders() {
             <OrderSkeleton />
           </>
         ) : filteredOrders.length === 0 ? (
-          <EmptyState filter={filter} />
+          <EmptyState
+            filter={filter}
+            onResetFilter={() => setFilter("all")}
+          />
         ) : (
           filteredOrders.map((order) => (
             <OrderCard
