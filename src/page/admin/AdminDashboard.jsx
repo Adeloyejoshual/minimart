@@ -664,6 +664,7 @@ export default function AdminDashboard() {
         busy={actions.busy}
         reloadOrders={data.reload.orders}
         confirm={confirm}
+        api={api}
       />
     ),
 
