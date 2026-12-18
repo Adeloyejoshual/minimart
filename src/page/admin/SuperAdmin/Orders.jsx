@@ -75,16 +75,20 @@ function OrderDetails({ order, onClose, api, reloadOrders, cancelOrder, confirm 
     setLoading(true);
     setError("");
     try {
-      const [orderResponse, agentsResponse] = await Promise.all([
-        api.get(`/orders/${order.id}`),
-        api.get("/delivery/agents"),
-      ]);
+      const orderResponse = await api.get(`/orders/${order.id}`);
       const fullOrder = orderResponse.data?.data;
       if (!fullOrder) throw new Error("Order details were not returned by the server");
       setDetail(fullOrder);
-      const list = agentsResponse.data?.data?.agents ?? [];
-      setAgents(list);
-      setAgentId((current) => current || list[0]?.id || "");
+
+      try {
+        const agentsResponse = await api.get("/delivery/agents");
+        const list = agentsResponse.data?.data?.agents ?? [];
+        setAgents(list);
+        setAgentId((current) => current || list[0]?.id || "");
+      } catch (agentError) {
+        console.warn("[admin/orders] delivery agents unavailable:", agentError.message);
+        setAgents([]);
+      }
     } catch (err) {
       setError(err.response?.data?.message || err.response?.data?.error || err.message || "Could not load order details");
     } finally {
