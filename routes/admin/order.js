@@ -2,6 +2,8 @@
 import express from "express";
 import { pool } from "../../config/db.js";
 import { verifyAdmin } from "./middleware.js";
+import { sendShipmentNotifications } from "../../services/orderShipNotification.js";
+import { syncShippedOrderToDelivery } from "../../services/deliveryIntegration.js";
 
 const router = express.Router();
 router.use(verifyAdmin);
@@ -9,7 +11,12 @@ router.use(verifyAdmin);
 const CANCELLABLE = ["pending", "confirmed", "processing"];
 const UUID_RE = /^[0-9a-f]{8}(-[0-9a-f]{4}){3}-[0-9a-f]{12}$/i;
 
-/* Same rules as the seller route */
+const ADMIN_TRANSITIONS = {
+  pending: ["confirmed"],
+  confirmed: ["processing"],
+  processing: ["shipped"],
+};
+
 function groupStatus(statuses) {
   const active = statuses.filter((s) => s !== "cancelled");
   if (!active.length) return "cancelled";
@@ -22,7 +29,7 @@ function groupStatus(statuses) {
   return "pending";
 }
 
-/* GET /  -> list orders */
+/* GET / -> list seller sub-orders */
 router.get("/", async (req, res) => {
   try {
     const { rows } = await pool.query(`
@@ -40,7 +47,197 @@ router.get("/", async (req, res) => {
     res.json(rows);
   } catch (err) {
     console.error("[admin/orders] list:", err.message);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: "Failed to fetch orders" });
+  }
+});
+
+/* GET /:id -> one seller sub-order with seller contact and line items */
+router.get("/:id", async (req, res) => {
+  const { id } = req.params;
+  if (!UUID_RE.test(id)) return res.status(404).json({ success: false, message: "Order not found" });
+
+  try {
+    const { rows: [order] } = await pool.query(
+      `SELECT
+         o.*,
+         og.tracking_id AS parent_tracking_id,
+         og.grand_total,
+         og.payment_method,
+         og.payment_status,
+         og.delivery_fee,
+         og.discount,
+         og.coupon_code,
+         og.notes AS order_notes,
+         u.name AS buyer_name,
+         u.email AS buyer_email,
+         a.recipient_name,
+         a.phone AS buyer_phone,
+         a.address_line,
+         a.bus_stop,
+         a.landmark,
+         a.city,
+         a.state,
+         s.name AS seller_name,
+         s.email AS seller_email,
+         s.phone_number AS seller_phone,
+         d.id AS dispatch_id,
+         d.dispatch_code,
+         d.status AS dispatch_status,
+         d.estimated_at,
+         d.out_for_delivery_at,
+         d.delivered_at AS dispatch_delivered_at,
+         d.failure_reason,
+         da.name AS agent_name,
+         da.phone AS agent_phone,
+         da.vehicle_type AS agent_vehicle
+       FROM public.orders o
+       LEFT JOIN public.order_groups og ON og.id = o.order_group_id
+       LEFT JOIN public.user_addresses a ON a.id = og.address_id
+       LEFT JOIN market.users u ON u.id = og.user_id
+       LEFT JOIN market.users s ON s.id = o.seller_id
+       LEFT JOIN public.order_dispatches d ON d.order_id = o.id
+       LEFT JOIN public.delivery_agents da ON da.id = d.agent_id
+       WHERE o.id = $1`,
+      [id]
+    );
+
+    if (!order) return res.status(404).json({ success: false, message: "Order not found" });
+
+    const { rows: items } = await pool.query(
+      `SELECT
+         oi.id,
+         oi.product_id,
+         oi.variant_id,
+         oi.variant_name,
+         oi.sku,
+         oi.quantity,
+         oi.price,
+         oi.image,
+         p.name AS product_name,
+         (oi.quantity * oi.price) AS line_total
+       FROM public.order_items oi
+       LEFT JOIN market.products p ON p.id = oi.product_id
+       WHERE oi.order_id = $1
+       ORDER BY oi.id`,
+      [id]
+    );
+
+    let history = [];
+    try {
+      const { rows } = await pool.query(
+        `SELECT from_status, to_status, changed_by, changed_by_role, note, created_at
+         FROM public.order_status_history
+         WHERE order_id = $1
+         ORDER BY created_at ASC`,
+        [id]
+      );
+      history = rows;
+    } catch (err) {
+      console.warn("[admin/orders] status history unavailable:", err.message);
+    }
+
+    return res.json({ success: true, data: { ...order, items, history } });
+  } catch (err) {
+    console.error("[admin/orders] detail:", err.message);
+    return res.status(500).json({ success: false, message: "Failed to load order details" });
+  }
+});
+
+/* PATCH /:id/status -> admin advances the seller sub-order through seller-side stages */
+router.patch("/:id/status", async (req, res) => {
+  const { id } = req.params;
+  const { status, note } = req.body ?? {};
+  if (!UUID_RE.test(id)) return res.status(404).json({ success: false, message: "Order not found" });
+
+  const client = await pool.connect();
+  let committed = false;
+
+  try {
+    await client.query("BEGIN");
+
+    const { rows: [order] } = await client.query(
+      `SELECT id, status, tracking_id, seller_id, order_group_id, updated_at
+       FROM public.orders
+       WHERE id = $1
+       FOR UPDATE`,
+      [id]
+    );
+
+    if (!order) {
+      await client.query("ROLLBACK");
+      return res.status(404).json({ success: false, message: "Order not found" });
+    }
+
+    const allowed = ADMIN_TRANSITIONS[order.status] ?? [];
+    if (!allowed.includes(status)) {
+      await client.query("ROLLBACK");
+      return res.status(400).json({
+        success: false,
+        message: `Cannot move order from "${order.status}" to "${status}".`,
+        data: { currentStatus: order.status, allowedNext: allowed },
+      });
+    }
+
+    if (!order.order_group_id) {
+      await client.query("ROLLBACK");
+      return res.status(409).json({ success: false, message: "Order is missing its parent order group" });
+    }
+
+    const timestamp = status === "shipped" ? ", shipped_at = NOW()" : "";
+    const { rows: [updated] } = await client.query(
+      `UPDATE public.orders
+       SET status = $1, updated_at = NOW() ${timestamp}
+       WHERE id = $2
+       RETURNING id, status, tracking_id, updated_at, order_group_id`,
+      [status, id]
+    );
+
+    await client.query(
+      `INSERT INTO public.order_status_history
+       (order_id, order_group_id, from_status, to_status, changed_by, changed_by_role, note)
+       VALUES ($1, $2, $3, $4, $5, 'admin', $6)`,
+      [id, order.order_group_id, order.status, status, req.admin?.id ?? null,
+       note?.trim() || `Admin moved order from ${order.status} to ${status}`]
+    );
+
+    const { rows: siblings } = await client.query(
+      "SELECT status FROM public.orders WHERE order_group_id = $1",
+      [order.order_group_id]
+    );
+    const nextGroupStatus = groupStatus(siblings.map((row) => row.status));
+    await client.query(
+      "UPDATE public.order_groups SET status = $1, updated_at = NOW() WHERE id = $2",
+      [nextGroupStatus, order.order_group_id]
+    );
+
+    await client.query("COMMIT");
+    committed = true;
+
+    if (status === "shipped") {
+      try {
+        await syncShippedOrderToDelivery(order.id);
+      } catch (err) {
+        console.warn("[admin/orders] shipment delivery sync deferred:", err.message);
+      }
+      sendShipmentNotifications({
+        orderId: order.id,
+        orderGroupId: order.order_group_id,
+        sellerId: order.seller_id,
+        shippedAt: updated.updated_at ?? new Date(),
+      }).catch((err) => console.warn("[admin/orders] shipment notification failed:", err.message));
+    }
+
+    return res.json({
+      success: true,
+      message: `Order status updated to ${status.replaceAll("_", " ")}`,
+      data: { orderId: updated.id, status: updated.status, groupStatus: nextGroupStatus },
+    });
+  } catch (err) {
+    if (!committed) await client.query("ROLLBACK").catch(() => {});
+    console.error("[admin/orders] status update:", err.message);
+    return res.status(500).json({ success: false, message: "Failed to update order status" });
+  } finally {
+    client.release();
   }
 });
 
@@ -55,7 +252,7 @@ router.post("/:id/cancel", async (req, res) => {
     await client.query("BEGIN");
 
     const { rows: [order] } = await client.query(
-      `SELECT status, order_group_id FROM public.orders WHERE id = $1 FOR UPDATE`,
+      "SELECT status, order_group_id FROM public.orders WHERE id = $1 FOR UPDATE",
       [id]
     );
 
@@ -81,7 +278,7 @@ router.post("/:id/cancel", async (req, res) => {
          (order_id, order_group_id, from_status, to_status,
           changed_by, changed_by_role, note)
        VALUES ($1, $2, $3, 'cancelled', $4, 'admin', 'Cancelled by admin')`,
-      [id, order.order_group_id, order.status, req.admin?.id ?? req.user?.id ?? null]
+      [id, order.order_group_id, order.status, req.admin?.id ?? null]
     );
 
     await client.query(
@@ -93,11 +290,11 @@ router.post("/:id/cancel", async (req, res) => {
 
     if (order.order_group_id) {
       const { rows } = await client.query(
-        `SELECT status FROM public.orders WHERE order_group_id = $1`,
+        "SELECT status FROM public.orders WHERE order_group_id = $1",
         [order.order_group_id]
       );
       await client.query(
-        `UPDATE public.order_groups SET status = $1 WHERE id = $2`,
+        "UPDATE public.order_groups SET status = $1 WHERE id = $2",
         [groupStatus(rows.map((r) => r.status)), order.order_group_id]
       );
     }
@@ -107,7 +304,7 @@ router.post("/:id/cancel", async (req, res) => {
   } catch (err) {
     await client?.query("ROLLBACK").catch(() => {});
     console.error("[admin/orders] cancel:", err.message);
-    res.status(500).json({ error: err.message });
+    res.status(500).json({ error: "Failed to cancel order" });
   } finally {
     client?.release();
   }
