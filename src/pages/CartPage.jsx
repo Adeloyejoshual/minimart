@@ -597,6 +597,7 @@ export default function CartPage({ user }) {
 
     return {
       subtotal     : sub,
+      total        : sub,
       totalSavings : sav,
       itemCount    : count,
     };
