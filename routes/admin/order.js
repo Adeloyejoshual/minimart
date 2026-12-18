@@ -206,7 +206,7 @@ router.patch("/:id/status", async (req, res) => {
     );
     const nextGroupStatus = groupStatus(siblings.map((row) => row.status));
     await client.query(
-      "UPDATE public.order_groups SET status = $1, updated_at = NOW() WHERE id = $2",
+      "UPDATE public.order_groups SET status = $1 WHERE id = $2",
       [nextGroupStatus, order.order_group_id]
     );
 
