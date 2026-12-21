@@ -5,6 +5,11 @@ import path from "path";
 
 export default defineConfig({
   plugins: [react()],
+  server: {
+    host: "0.0.0.0",
+    // Arena preview serves the dev server under a dynamic hostname.
+    allowedHosts: true,
+  },
   build: {
     outDir: "dist",
   },
