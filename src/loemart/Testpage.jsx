@@ -6,6 +6,40 @@ import Footer from "../components/Footer";
 import BottomNav from "../components/BottomNav";
 import FloatingCartButton from "../components/FloatingCartButton";
 
+/* ── Icons (lucide-react — one icon set for the whole app) ──── */
+import {
+  Menu,
+  X,
+  Search as SearchIcon,
+  User,
+  ShoppingBag,
+  MapPin,
+  ArrowRight,
+  ArrowUp,
+  Zap,
+  Flame,
+  BadgeCheck,
+  Truck,
+  ShieldCheck,
+  Heart,
+  MessageCircle,
+  Check,
+  Star,
+  Store,
+  Wallet,
+  Globe,
+  Package,
+  LayoutGrid,
+  Smartphone,
+  Monitor,
+  Headphones,
+  Shirt,
+  Home as HomeIcon,
+  ShoppingBasket,
+  Sparkles,
+  Car,
+} from "lucide-react";
+
 /* ── Mobile helpers (Code 1 data layer) ─────────────────────── */
 import {
   fetchProductsPage,
@@ -14,6 +48,8 @@ import {
   calcDiscountPct,
   primaryImg,
   getProductPath,
+  getWishlist,
+  toggleWishlistStorage,
 } from "../loemart/mobile/mobileHelpers";
 
 /* ── Styles ──────────────────────────────────────────────────── */
@@ -60,39 +96,85 @@ const AUTH_TOKEN_KEYS = [
 // midnight WAT.  Set to true once the promotion schedule is real.
 const DEALS_HAVE_MIDNIGHT_EXPIRY = false;
 
+// Hero stat row stays hidden until a real metrics endpoint exists.
+// Never ship invented numbers. Example shape:
+// const HERO_STATS = [
+//   { value: "12k+", label: "live listings" },
+//   { value: "4.8", label: "buyer rating" },
+//   { value: "24/7", label: "support" },
+// ];
+const HERO_STATS = null;
+
 const CATEGORIES = [
-  { icon: "📱", label: "Phones & Tablets", slug: "phones" },
-  { icon: "💻", label: "Computers", slug: "computers" },
-  { icon: "🎧", label: "Electronics", slug: "electronics" },
-  { icon: "👗", label: "Fashion", slug: "fashion" },
-  { icon: "🏠", label: "Home & Living", slug: "home" },
-  { icon: "🛒", label: "Groceries", slug: "groceries" },
-  { icon: "💄", label: "Beauty", slug: "beauty" },
-  { icon: "🚗", label: "Automotive", slug: "automotive" },
+  { Icon: Smartphone, label: "Phones & Tablets", slug: "phones" },
+  { Icon: Monitor, label: "Computers", slug: "computers" },
+  { Icon: Headphones, label: "Electronics", slug: "electronics" },
+  { Icon: Shirt, label: "Fashion", slug: "fashion" },
+  { Icon: HomeIcon, label: "Home & Living", slug: "home" },
+  { Icon: ShoppingBasket, label: "Groceries", slug: "groceries" },
+  { Icon: Sparkles, label: "Beauty", slug: "beauty" },
+  { Icon: Car, label: "Automotive", slug: "automotive" },
 ];
 
 const BENEFITS = [
   {
-    icon: "🔄",
+    Icon: LayoutGrid,
     title: "More Ways to Shop",
     text: "Browse local listings or shop online with checkout — one platform, two experiences.",
   },
   {
-    icon: "🤝",
+    Icon: MessageCircle,
     title: "Connect with Sellers",
     text: "Chat directly with nearby sellers or buy from verified Market stores.",
   },
   {
-    icon: "🚚",
+    Icon: Truck,
     title: "Managed Delivery",
     text: "Loemart handles logistics for Market orders so you don't have to.",
   },
   {
-    icon: "🌍",
+    Icon: Globe,
     title: "Built for Local Commerce",
     text: "Designed for African businesses, from small vendors to growing brands.",
   },
 ];
+
+// Trust chips shown in the hero — real platform capabilities only.
+const HERO_TRUST = [
+  { Icon: BadgeCheck, label: "Verified sellers" },
+  { Icon: Truck, label: "Managed delivery" },
+  { Icon: ShieldCheck, label: "Paystack-secured checkout" },
+];
+
+// Payments & protection strip above the footer.
+const TRUST_STRIP = [
+  { Icon: ShieldCheck, label: "Paystack secured" },
+  { Icon: Wallet, label: "Bank transfer" },
+  { Icon: Truck, label: "Managed delivery" },
+  { Icon: BadgeCheck, label: "Buyer protection" },
+  { Icon: MessageCircle, label: "Chat to buy" },
+];
+
+const MARKETPLACE_COPY = {
+  local: {
+    tag: "Nearby",
+    title: "Loemart Local",
+    text: "Discover nearby listings and connect directly with sellers in your area.",
+    features: ["Nearby listings", "Direct seller chat", "Negotiate & meet"],
+    cta: "Explore Local",
+    aria:
+      "Loemart Local — Discover nearby listings and connect directly with sellers.",
+  },
+  market: {
+    tag: "Online",
+    title: "Loemart Market",
+    text: "Shop products online with checkout and Managed Delivery by Loemart.",
+    features: ["Secure checkout", "Managed delivery", "Buyer protection"],
+    cta: "Shop Market",
+    aria:
+      "Loemart Market — Shop products online with checkout and Managed Delivery.",
+  },
+};
 
 /* ================================================================
    HELPERS
@@ -148,6 +230,13 @@ function normalizeProduct(raw) {
   const image =
     primaryImg?.(raw) ?? images[0] ?? raw.image ?? raw.thumbnail ?? "";
 
+  const rating = Number(
+    raw.rating ?? raw.avg_rating ?? raw.seller_rating ?? 0
+  );
+  const reviewCount = Number(
+    raw.review_count ?? raw.reviews_count ?? raw.num_reviews ?? 0
+  );
+
   return {
     id,
     title,
@@ -155,6 +244,8 @@ function normalizeProduct(raw) {
     oldPrice: oldPrice > price ? oldPrice : 0,
     image,
     images,
+    rating: Number.isFinite(rating) && rating > 0 ? rating : 0,
+    review_count: Number.isFinite(reviewCount) && reviewCount > 0 ? reviewCount : 0,
     slug: raw.slug ?? raw.product_slug ?? String(id),
     is_promoted: Boolean(raw.is_promoted ?? raw.featured ?? raw.promoted),
     location_city: raw.location_city ?? raw.city ?? "",
@@ -194,6 +285,9 @@ function getMidnightWATTimeLeft() {
 
 const MarketplaceCard = memo(function MarketplaceCard({ type, onClick }) {
   const isLocal = type === "local";
+  const copy = isLocal ? MARKETPLACE_COPY.local : MARKETPLACE_COPY.market;
+  const Icon = isLocal ? MapPin : ShoppingBag;
+
   const handleKey = (e) => {
     if (e.key === "Enter" || e.key === " ") {
       e.preventDefault();
@@ -208,31 +302,82 @@ const MarketplaceCard = memo(function MarketplaceCard({ type, onClick }) {
       tabIndex={0}
       onClick={onClick}
       onKeyDown={handleKey}
-      aria-label={
-        isLocal
-          ? "Loemart Local — Discover nearby listings and connect directly with sellers."
-          : "Loemart Market — Shop products online with checkout and Managed Delivery."
-      }
+      aria-label={copy.aria}
     >
-      <div>
-        <span className="lm-card-tag">{isLocal ? "Nearby" : "Online"}</span>
-        <div className="lm-card-icon">{isLocal ? "📍" : "🛍️"}</div>
-        <h2>{isLocal ? "Loemart Local" : "Loemart Market"}</h2>
-        <p>
-          {isLocal
-            ? "Discover nearby listings and connect directly with sellers in your area."
-            : "Shop products online with checkout and Managed Delivery by Loemart."}
-        </p>
+      <div className="lm-card-main">
+        <div className="lm-card-head">
+          <span className="lm-card-iconbox" aria-hidden="true">
+            <Icon size={24} strokeWidth={2.1} />
+          </span>
+          <span className="lm-card-tag">{copy.tag}</span>
+        </div>
+        <h2>{copy.title}</h2>
+        <p>{copy.text}</p>
+        <ul className="lm-card-features">
+          {copy.features.map((f) => (
+            <li key={f}>
+              <Check size={13} strokeWidth={3} aria-hidden="true" />
+              {f}
+            </li>
+          ))}
+        </ul>
       </div>
       <div className="lm-card-bottom">
         <span className="lm-card-btn">
-          {isLocal ? "Explore Local" : "Shop Market"}
+          {copy.cta}
+          <ArrowRight size={14} strokeWidth={2.6} aria-hidden="true" />
         </span>
-        <span className="lm-arrow">→</span>
       </div>
     </div>
   );
 });
+
+/* ── Star rating (pattern borrowed from MasonryCard) ────────── */
+const StarRating = memo(function StarRating({ rating, count }) {
+  const r = Number(rating) || 0;
+  if (r <= 0) return null;
+  const filled = Math.round(r);
+
+  return (
+    <div
+      className="lm-pcard-rating"
+      aria-label={`Rated ${r.toFixed(1)} out of 5`}
+    >
+      <span className="lm-stars" aria-hidden="true">
+        {[1, 2, 3, 4, 5].map((i) => (
+          <Star
+            key={i}
+            size={12}
+            strokeWidth={2}
+            className={i <= filled ? "on" : ""}
+            fill={i <= filled ? "currentColor" : "none"}
+          />
+        ))}
+      </span>
+      <span className="lm-rating-num">{r.toFixed(1)}</span>
+      {Number(count) > 0 && (
+        <span className="lm-rating-count">({Number(count)})</span>
+      )}
+    </div>
+  );
+});
+
+/* ── Empty state (icon + copy + optional action) ────────────── */
+function EmptyState({ Icon = Package, text, actionLabel, onAction }) {
+  return (
+    <div className="lm-empty">
+      <span className="lm-empty-icon" aria-hidden="true">
+        <Icon size={26} strokeWidth={1.8} />
+      </span>
+      <p>{text}</p>
+      {actionLabel && (
+        <button type="button" className="lm-ghost-btn" onClick={onAction}>
+          {actionLabel}
+        </button>
+      )}
+    </div>
+  );
+}
 
 function ProductCard({ product, onClick, source }) {
   const discount =
@@ -241,6 +386,24 @@ function ProductCard({ product, onClick, source }) {
   const priceLabel = `${formatPrice?.(product.price) ?? `₦${product.price}`}${
     discount > 0 ? ` (${discount}% off)` : ""
   }`;
+
+  const [wished, setWished] = useState(() => {
+    try {
+      return getWishlist()
+        .map(String)
+        .includes(String(product.id));
+    } catch {
+      return false;
+    }
+  });
+
+  const handleWish = useCallback(
+    (e) => {
+      e.stopPropagation();
+      setWished(!!toggleWishlistStorage(product.id));
+    },
+    [product.id]
+  );
 
   return (
     <article
@@ -266,15 +429,35 @@ function ProductCard({ product, onClick, source }) {
         {discount > 0 && (
           <span className="lm-pcard-disc">-{discount}%</span>
         )}
+        <button
+          type="button"
+          className={`lm-pcard-heart${wished ? " on" : ""}`}
+          onClick={handleWish}
+          aria-pressed={wished}
+          aria-label={
+            wished
+              ? `Remove ${product.title} from wishlist`
+              : `Add ${product.title} to wishlist`
+          }
+        >
+          <Heart size={15} fill={wished ? "currentColor" : "none"} />
+        </button>
         {product.is_promoted && source === "market" && (
-          <span className="lm-pcard-promo">⭐ Featured</span>
+          <span className="lm-pcard-promo">
+            <Star size={10} fill="currentColor" aria-hidden="true" />
+            Featured
+          </span>
         )}
         {source === "local" && product.location_city && (
-          <span className="lm-pcard-loc">📍 {product.location_city}</span>
+          <span className="lm-pcard-loc">
+            <MapPin size={10} aria-hidden="true" />
+            {product.location_city}
+          </span>
         )}
       </div>
       <div className="lm-pcard-body">
         <h3 className="lm-pcard-title">{product.title}</h3>
+        <StarRating rating={product.rating} count={product.review_count} />
         <div className="lm-pcard-pricing">
           <span className="lm-pcard-price">
             {formatPrice?.(product.price) ?? `₦${product.price}`}
@@ -286,7 +469,16 @@ function ProductCard({ product, onClick, source }) {
           )}
         </div>
         {product.seller_name && (
-          <p className="lm-pcard-seller">by {product.seller_name}</p>
+          <p className="lm-pcard-seller">
+            {source === "local" ? (
+              <>
+                <MessageCircle size={11} aria-hidden="true" />
+                Chat with {product.seller_name}
+              </>
+            ) : (
+              <>by {product.seller_name}</>
+            )}
+          </p>
         )}
       </div>
     </article>
@@ -487,6 +679,7 @@ export default function Testpage() {
     .slice(0, 8);
   const featuredDisplay =
     featured.length > 0 ? featured : marketProducts.slice(0, 8);
+  const hasPromoted = featured.length > 0;
 
   const activeCampaign =
     campaigns.find((c) => c.is_active || c.active) ??
@@ -572,19 +765,7 @@ export default function Testpage() {
             aria-expanded={menuOpen}
             ref={menuBtnRef}
           >
-            <svg
-              width="24"
-              height="24"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-            >
-              <line x1="3" y1="6" x2="21" y2="6" />
-              <line x1="3" y1="12" x2="21" y2="12" />
-              <line x1="3" y1="18" x2="21" y2="18" />
-            </svg>
+            <Menu size={24} strokeWidth={2.4} />
           </button>
 
           <a
@@ -599,24 +780,28 @@ export default function Testpage() {
             Loe<span>mart</span>
           </a>
 
+          <nav className="lm-nav" aria-label="Primary">
+            <button type="button" onClick={navTo(ROUTES.local)}>
+              Loemart Local
+            </button>
+            <button type="button" onClick={navTo(ROUTES.market)}>
+              Loemart Market
+            </button>
+            <button type="button" onClick={navTo(ROUTES.deals)}>
+              Deals
+            </button>
+            <button type="button" onClick={navTo(ROUTES.sell)}>
+              Start Selling
+            </button>
+          </nav>
+
           <form
             className="lm-search"
             role="search"
             onSubmit={handleSearch}
           >
             <span className="lm-search-ic" aria-hidden="true">
-              <svg
-                width="16"
-                height="16"
-                viewBox="0 0 24 24"
-                fill="none"
-                stroke="currentColor"
-                strokeWidth="2.5"
-                strokeLinecap="round"
-              >
-                <circle cx="11" cy="11" r="8" />
-                <line x1="21" y1="21" x2="16.65" y2="16.65" />
-              </svg>
+              <SearchIcon size={16} strokeWidth={2.5} />
             </span>
             <input
               type="search"
@@ -636,14 +821,16 @@ export default function Testpage() {
               }
               aria-label={isLoggedIn() ? "My account" : "Log in"}
             >
-              👤 <span>{isLoggedIn() ? "Account" : "Log In"}</span>
+              <User size={18} strokeWidth={2.2} aria-hidden="true" />
+              <span>{isLoggedIn() ? "Account" : "Log In"}</span>
             </button>
             <button
               className="lm-hdr-btn lm-cart-btn-wrap"
               onClick={() => navigate(ROUTES.cart)}
               aria-label={`Cart, ${cartCount} items`}
             >
-              🛒 <span>Cart</span>
+              <ShoppingBag size={18} strokeWidth={2.2} aria-hidden="true" />
+              <span>Cart</span>
               {cartCount > 0 && (
                 <span className="lm-cart-count">{cartCount}</span>
               )}
@@ -669,18 +856,7 @@ export default function Testpage() {
             onClick={closeMenu}
             aria-label="Close navigation menu"
           >
-            <svg
-              width="22"
-              height="22"
-              viewBox="0 0 24 24"
-              fill="none"
-              stroke="currentColor"
-              strokeWidth="2.5"
-              strokeLinecap="round"
-            >
-              <line x1="18" y1="6" x2="6" y2="18" />
-              <line x1="6" y1="6" x2="18" y2="18" />
-            </svg>
+            <X size={22} strokeWidth={2.4} />
           </button>
 
           <button className="lm-mobile-link" onClick={navTo(ROUTES.home)}>
@@ -712,19 +888,42 @@ export default function Testpage() {
       {/* ──────── 2. HERO + MARKETPLACE CARDS ──────── */}
       <section className="lm-hero">
         <div className="lm-container">
-          <div className="lm-hero-content">
-            <span className="lm-eyebrow">
-              🏪 Two Marketplaces, One Platform
-            </span>
-            <h1>
-              Shop Local. <em>Shop Online.</em>
-            </h1>
-            <p>
-              Discover nearby listings on{" "}
-              <strong>Loemart Local</strong> or shop online with
-              checkout and Managed Delivery on{" "}
-              <strong>Loemart Market</strong>.
-            </p>
+          <div className="lm-hero-grid">
+            <div className="lm-hero-copy">
+              <span className="lm-eyebrow">
+                <Store size={13} strokeWidth={2.4} aria-hidden="true" />
+                Two Marketplaces, One Platform
+              </span>
+              <h1>
+                Shop Local. <em>Shop Online.</em>
+              </h1>
+              <p>
+                Discover nearby listings on{" "}
+                <strong>Loemart Local</strong> or shop online with
+                checkout and Managed Delivery on{" "}
+                <strong>Loemart Market</strong>.
+              </p>
+
+              <div className="lm-trust-chips">
+                {HERO_TRUST.map(({ Icon, label }) => (
+                  <span key={label} className="lm-trust-chip">
+                    <Icon size={14} strokeWidth={2.2} aria-hidden="true" />
+                    {label}
+                  </span>
+                ))}
+              </div>
+
+              {Array.isArray(HERO_STATS) && HERO_STATS.length > 0 && (
+                <div className="lm-stats">
+                  {HERO_STATS.map((s) => (
+                    <div key={s.label} className="lm-stat">
+                      <strong>{s.value}</strong>
+                      <span>{s.label}</span>
+                    </div>
+                  ))}
+                </div>
+              )}
+            </div>
 
             <div className="lm-marketplaces">
               <MarketplaceCard
@@ -758,19 +957,21 @@ export default function Testpage() {
             </div>
           ) : (
             <div className="lm-categories">
-              {CATEGORIES.map((cat) => (
+              {CATEGORIES.map(({ Icon, label, slug }) => (
                 <button
-                  key={cat.slug}
+                  key={slug}
                   className="lm-category"
                   onClick={() =>
                     navigate(
-                      `${ROUTES.category}?category=${cat.slug}`
+                      `${ROUTES.category}?category=${slug}`
                     )
                   }
-                  aria-label={`Browse ${cat.label}`}
+                  aria-label={`Browse ${label}`}
                 >
-                  <span className="lm-category-icon">{cat.icon}</span>
-                  <span className="lm-category-name">{cat.label}</span>
+                  <span className="lm-category-icon">
+                    <Icon size={24} strokeWidth={1.9} aria-hidden="true" />
+                  </span>
+                  <span className="lm-category-name">{label}</span>
                 </button>
               ))}
             </div>
@@ -778,7 +979,66 @@ export default function Testpage() {
         </div>
       </section>
 
-      {/* ──────── 4. CAMPAIGN SPOTLIGHT ──────── */}
+      {/* ──────── 4. FLASH DEALS (Market) — moved up ──────── */}
+      {loading ? (
+        <section className="lm-section lm-section--alt">
+          <div className="lm-container">
+            <div className="lm-section-heading">
+              <div className="lm-flash-header">
+                <span className="lm-flash-title">
+                  <Zap size={20} fill="currentColor" aria-hidden="true" />
+                  Flash Deals
+                </span>
+              </div>
+            </div>
+            <SkeletonGrid count={6} scroll />
+          </div>
+        </section>
+      ) : (
+        hasFlash && (
+          <section className="lm-section lm-section--alt">
+            <div className="lm-container">
+              <div className="lm-section-heading">
+                <div className="lm-flash-header">
+                  <span className="lm-flash-title">
+                    <Zap size={20} fill="currentColor" aria-hidden="true" />
+                    Flash Deals
+                  </span>
+                  {DEALS_HAVE_MIDNIGHT_EXPIRY && (
+                    <div
+                      className="lm-flash-timer"
+                      aria-live="polite"
+                      aria-label={`Deals end in ${countdown}`}
+                    >
+                      {countdown.split(":").map((v, i) => (
+                        <span key={i}>{v}</span>
+                      ))}
+                    </div>
+                  )}
+                </div>
+                <button
+                  className="lm-see-all"
+                  onClick={() => navigate(ROUTES.deals)}
+                >
+                  See all <ArrowRight size={13} aria-hidden="true" />
+                </button>
+              </div>
+              <div className="lm-pgrid lm-pgrid--scroll">
+                {flashDeals.slice(0, 10).map((p) => (
+                  <ProductCard
+                    key={p.id}
+                    product={p}
+                    onClick={handleMarketProductClick}
+                    source="market"
+                  />
+                ))}
+              </div>
+            </div>
+          </section>
+        )
+      )}
+
+      {/* ──────── 5. CAMPAIGN SPOTLIGHT ──────── */}
       {activeCampaign && (
         <section className="lm-section">
           <div className="lm-container">
@@ -795,7 +1055,8 @@ export default function Testpage() {
                 <div className="lm-campaign-banner-overlay" />
                 <div className="lm-campaign-banner-content">
                   <span className="lm-campaign-tag">
-                    🔥 Campaign
+                    <Flame size={12} fill="currentColor" aria-hidden="true" />
+                    Campaign
                   </span>
                   <h2 className="lm-campaign-title">
                     {activeCampaign.title ??
@@ -816,6 +1077,7 @@ export default function Testpage() {
                     }
                   >
                     View Campaign
+                    <ArrowRight size={14} strokeWidth={2.6} aria-hidden="true" />
                   </button>
                 </div>
               </div>
@@ -838,61 +1100,6 @@ export default function Testpage() {
         </section>
       )}
 
-      {/* ──────── 5. FLASH DEALS (Market) ──────── */}
-      {loading ? (
-        <section className="lm-section lm-section--alt">
-          <div className="lm-container">
-            <div className="lm-section-heading">
-              <div className="lm-flash-header">
-                <span className="lm-flash-title">⚡ Flash Deals</span>
-              </div>
-            </div>
-            <SkeletonGrid count={6} scroll />
-          </div>
-        </section>
-      ) : (
-        hasFlash && (
-          <section className="lm-section lm-section--alt">
-            <div className="lm-container">
-              <div className="lm-section-heading">
-                <div className="lm-flash-header">
-                  <span className="lm-flash-title">
-                    ⚡ Flash Deals
-                  </span>
-                  {DEALS_HAVE_MIDNIGHT_EXPIRY && (
-                    <div
-                      className="lm-flash-timer"
-                      aria-live="polite"
-                      aria-label={`Deals end in ${countdown}`}
-                    >
-                      {countdown.split(":").map((v, i) => (
-                        <span key={i}>{v}</span>
-                      ))}
-                    </div>
-                  )}
-                </div>
-                <button
-                  className="lm-see-all"
-                  onClick={() => navigate(ROUTES.deals)}
-                >
-                  See all →
-                </button>
-              </div>
-              <div className="lm-pgrid lm-pgrid--scroll">
-                {flashDeals.slice(0, 10).map((p) => (
-                  <ProductCard
-                    key={p.id}
-                    product={p}
-                    onClick={handleMarketProductClick}
-                    source="market"
-                  />
-                ))}
-              </div>
-            </div>
-          </section>
-        )
-      )}
-
       {/* ──────── 6. FEATURED ON LOEMART MARKET ──────── */}
       <section className="lm-section">
         <div className="lm-container">
@@ -900,13 +1107,17 @@ export default function Testpage() {
             <div>
               {/* FIX 2: "Featured" — not "Trending" */}
               <h2>Featured on Loemart Market</h2>
-              <p>Handpicked products from top sellers</p>
+              <p>
+                {hasPromoted
+                  ? "Handpicked products from top sellers"
+                  : "Popular on Loemart Market right now"}
+              </p>
             </div>
             <button
               className="lm-see-all"
               onClick={() => navigate(ROUTES.market)}
             >
-              See all →
+              See all <ArrowRight size={13} aria-hidden="true" />
             </button>
           </div>
 
@@ -924,15 +1135,18 @@ export default function Testpage() {
               ))}
             </div>
           ) : (
-            <div className="lm-empty">
-              No featured products available right now.
-            </div>
+            <EmptyState
+              Icon={Package}
+              text="Fresh stock is on the way — check back shortly."
+              actionLabel="Browse Market"
+              onAction={() => navigate(ROUTES.market)}
+            />
           )}
         </div>
       </section>
 
       {/* ──────── 7. FRESH ON LOEMART LOCAL ──────── */}
-      {!loading && localProducts.length > 0 && (
+      {!loading && (
         <section className="lm-section lm-section--alt">
           <div className="lm-container">
             <div className="lm-section-heading">
@@ -944,24 +1158,56 @@ export default function Testpage() {
                 className="lm-see-all"
                 onClick={() => navigate(ROUTES.local)}
               >
-                See all →
+                See all <ArrowRight size={13} aria-hidden="true" />
               </button>
             </div>
-            <div className="lm-pgrid">
-              {localProducts.slice(0, 8).map((p) => (
-                <ProductCard
-                  key={p.id}
-                  product={p}
-                  onClick={handleLocalProductClick}
-                  source="local"
-                />
-              ))}
-            </div>
+            {localProducts.length > 0 ? (
+              <div className="lm-pgrid">
+                {localProducts.slice(0, 8).map((p) => (
+                  <ProductCard
+                    key={p.id}
+                    product={p}
+                    onClick={handleLocalProductClick}
+                    source="local"
+                  />
+                ))}
+              </div>
+            ) : (
+              <EmptyState
+                Icon={MapPin}
+                text="No nearby listings yet — be the first to post one."
+                actionLabel="Post a listing"
+                onAction={() => navigate(ROUTES.sell)}
+              />
+            )}
           </div>
         </section>
       )}
 
-      {/* ──────── 8. SELLER CTA ──────── */}
+      {/* ──────── 8. WHY LOEMART ──────── */}
+      <section className="lm-section">
+        <div className="lm-container">
+          <div className="lm-section-heading">
+            <div>
+              <h2>Why Loemart?</h2>
+              <p>Built for how Africa actually shops</p>
+            </div>
+          </div>
+          <div className="lm-benefit-grid">
+            {BENEFITS.map(({ Icon, title, text }) => (
+              <div key={title} className="lm-benefit">
+                <span className="lm-benefit-icon">
+                  <Icon size={22} strokeWidth={1.9} aria-hidden="true" />
+                </span>
+                <h3>{title}</h3>
+                <p>{text}</p>
+              </div>
+            ))}
+          </div>
+        </div>
+      </section>
+
+      {/* ──────── 9. SELLER CTA ──────── */}
       <section className="lm-section">
         <div className="lm-container">
           <div className="lm-local-banner">
@@ -977,33 +1223,27 @@ export default function Testpage() {
               onClick={() => navigate(ROUTES.sell)}
             >
               Register as a Seller
+              <ArrowRight size={14} strokeWidth={2.6} aria-hidden="true" />
             </button>
           </div>
         </div>
       </section>
 
-      {/* ──────── 9. WHY LOEMART ──────── */}
-      <section className="lm-section lm-section--alt">
-        <div className="lm-container">
-          <div className="lm-section-heading">
-            <div>
-              <h2>Why Loemart?</h2>
-              <p>Built for how Africa actually shops</p>
+      {/* ──────── 10. TRUST & PAYMENTS STRIP ──────── */}
+      <section className="lm-trust" aria-label="Shopping with confidence">
+        <div className="lm-container lm-trust-row">
+          {TRUST_STRIP.map(({ Icon, label }) => (
+            <div key={label} className="lm-trust-item">
+              <span className="lm-trust-ic" aria-hidden="true">
+                <Icon size={17} strokeWidth={2} />
+              </span>
+              <span>{label}</span>
             </div>
-          </div>
-          <div className="lm-benefit-grid">
-            {BENEFITS.map((b) => (
-              <div key={b.title} className="lm-benefit">
-                <span className="lm-benefit-icon">{b.icon}</span>
-                <h3>{b.title}</h3>
-                <p>{b.text}</p>
-              </div>
-            ))}
-          </div>
+          ))}
         </div>
       </section>
 
-      {/* ──────── 10. FOOTER ──────── */}
+      {/* ──────── 11. FOOTER ──────── */}
       <Footer />
 
       {/* ──────── PERSISTENT UI ──────── */}
@@ -1017,18 +1257,7 @@ export default function Testpage() {
         }
         aria-label="Scroll to top"
       >
-        <svg
-          width="20"
-          height="20"
-          viewBox="0 0 24 24"
-          fill="none"
-          stroke="currentColor"
-          strokeWidth="2.5"
-          strokeLinecap="round"
-          strokeLinejoin="round"
-        >
-          <polyline points="18 15 12 9 6 15" />
-        </svg>
+        <ArrowUp size={20} strokeWidth={2.5} />
       </button>
     </div>
   );
