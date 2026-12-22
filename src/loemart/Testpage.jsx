@@ -549,9 +549,17 @@ export default function Testpage() {
     async function load() {
       try {
         const mktRaw = await fetchProductsPage?.(1, 24);
+        // Drop duplicate ids — the same product must not render twice.
+        const seenMkt = new Set();
         const mktArr = extractProducts(mktRaw)
           .map(normalizeProduct)
-          .filter(Boolean);
+          .filter(Boolean)
+          .filter((p) => {
+            const key = String(p.id);
+            if (seenMkt.has(key)) return false;
+            seenMkt.add(key);
+            return true;
+          });
 
         let locArr = [];
         try {
@@ -696,14 +704,6 @@ export default function Testpage() {
   );
   const hasFlash = flashDeals.length > 0;
 
-  // FIX 2: "Featured" not "Trending" (no real popularity data yet)
-  const featured = marketProducts
-    .filter((p) => p.is_promoted)
-    .slice(0, 8);
-  const featuredDisplay =
-    featured.length > 0 ? featured : marketProducts.slice(0, 8);
-  const hasPromoted = featured.length > 0;
-
   const activeCampaign =
     campaigns.find((c) => c.is_active || c.active) ??
     campaigns[0] ??
@@ -715,6 +715,32 @@ export default function Testpage() {
         .map(normalizeProduct)
         .filter(Boolean)
     : [];
+
+  // One product, one section: Flash claims its rail first (≤10, the
+  // same slice the JSX renders), the campaign row takes only what
+  // Flash hasn't shown (≤6), and Featured skips both — so e.g. the
+  // same shirt can't appear in Flash Deals and Featured at once.
+  const flashIds = new Set(
+    flashDeals.slice(0, 10).map((p) => String(p.id))
+  );
+  const campaignShown = campaignProducts
+    .filter((p) => !flashIds.has(String(p.id)))
+    .slice(0, 6);
+  const shownIds = new Set([
+    ...flashIds,
+    ...campaignShown.map((p) => String(p.id)),
+  ]);
+  const notShown = (p) => !shownIds.has(String(p.id));
+
+  // FIX 2: "Featured" not "Trending" (no real popularity data yet)
+  const featured = marketProducts
+    .filter((p) => p.is_promoted && notShown(p))
+    .slice(0, 8);
+  const featuredDisplay =
+    featured.length > 0
+      ? featured
+      : marketProducts.filter(notShown).slice(0, 8);
+  const hasPromoted = featured.length > 0;
 
   /* ── navigation handlers ────────────────────────────────── */
 
@@ -1105,10 +1131,11 @@ export default function Testpage() {
                 </div>
               </div>
 
-              {/* FIX 1: Only products actually in this campaign */}
-              {campaignProducts.length > 0 && (
+              {/* FIX 1: Only products actually in this campaign,
+                  minus anything already shown in the Flash rail */}
+              {campaignShown.length > 0 && (
                 <div className="lm-campaign-products">
-                  {campaignProducts.slice(0, 6).map((p) => (
+                  {campaignShown.map((p) => (
                     <ProductCard
                       key={p.id}
                       product={p}
