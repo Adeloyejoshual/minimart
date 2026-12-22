@@ -249,3 +249,14 @@
     padding: 15px 24px;
   }
 }
+
+/* ══════════════════════════════════════════════════════════
+   SHARED MASONRYCARD  (src/components/MasonryCard.jsx)
+   The card is self-contained (imports its own MasonryCard.css);
+   only the grid-cell behaviour needs to be set here.
+══════════════════════════════════════════════════════════ */
+.lm-pgrid > .masonry-card {
+  /* Natural card height — no stretched empty space under the body
+     when a row's tallest card sets the row height. */
+  align-self: start;
+}

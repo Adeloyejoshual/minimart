@@ -5,19 +5,17 @@
  * /loemart mobile flash rail + hero banner, and the desktop hero
  * "Shop Flash Sale" CTA. Regular "deals" links still go to /deals.)
  *
- * The destination of every "See all →" deals link (homepage Flash
- * Deals, P2P Cheap Deals section card, footer). Built in the
- * homepage design system (Testpage.css tokens) so the journey feels
- * continuous. The links themselves are unchanged — only the page
- * they land on is new.
+ * Built in the homepage design system (Testpage.css tokens) so the
+ * journey feels continuous with the rest of /loemart.
  *
- * Feed: GET /api/homepage?section=deals  (server-side: price > 0
- * AND price <= 50000, returns discount_pct, is_p2p, ratings).
- * Falls back to real-discounted market products if that endpoint
- * fails, so the page never dead-ends.
+ * Feed: MARKET products — GET /api/products (market.products) with
+ * a server-side maxPrice=50000 so "Under ₦50,000" stays true.
+ * Falls back to fetchProductsPage (the helpers' market endpoint
+ * chain) if that call fails, so the page never dead-ends. Cards
+ * render with the shared MasonryCard (src/components).
  */
 
-import { useState, useEffect, useCallback, useMemo, useRef, memo } from "react";
+import { useState, useEffect, useCallback, useMemo, useRef } from "react";
 import { useNavigate } from "react-router-dom";
 
 /* ── Components ──────────────────────────────────────────────── */
@@ -32,25 +30,19 @@ import {
   ShoppingBag,
   Zap,
   ArrowUp,
-  Heart,
-  MapPin,
-  Star,
   Package,
   ChevronDown,
 } from "lucide-react";
 
-/* ── Data layer (shared with the homepage) ───────────────────── */
+/* ── Data layer (market catalog + shared helpers) ────────────── */
 import {
   API,
   fetchProductsPage,
-  formatPrice,
-  calcDiscountPct,
-  getWishlist,
-  toggleWishlistStorage,
+  getProductPath,
 } from "./mobile/mobileHelpers";
 
-/* ── Image resolution (shared with MasonryCard) ──────────────── */
-import { getImageUrl } from "../components/MasonryCard";
+/* ── Shared product card (+ image resolution) ────────────────── */
+import MasonryCard, { getImageUrl } from "../components/MasonryCard";
 
 /* ── Styles: design system first, page-specific second ───────── */
 import "../styles/Testpage.css";
@@ -62,17 +54,12 @@ import "../styles/LoemartDealsPage.css";
 
 const PAGE_SIZE = 40;
 
-// Placeholder used when a deal has no resolvable image —
-// same fallback as src/components/MasonryCard.jsx.
-const PH = "https://placehold.co/600x500/e8e4dc/b0a89e?text=No+Image";
-
 const ROUTES = {
   home: "/loemart",
   cart: "/cart",
   login: "/login",
   account: "/account",
   search: "/search",
-  product: "/product",
   market: "/trending",
 };
 
@@ -86,11 +73,12 @@ const AUTH_TOKEN_KEYS = [
   "jwt",
 ];
 
+/* apiVal = sort key of the market catalog (routes/market SORT_MAP) */
 const SORT_OPTIONS = [
-  { value: "newest", label: "Newest", apiVal: "created_desc" },
+  { value: "newest", label: "Newest", apiVal: "newest" },
   { value: "price_asc", label: "Price: Low to High", apiVal: "price_asc" },
   { value: "price_desc", label: "Price: High to Low", apiVal: "price_desc" },
-  { value: "popular", label: "Most Popular", apiVal: "engagement_desc" },
+  { value: "popular", label: "Most Popular", apiVal: "views" },
 ];
 
 /* ================================================================
@@ -134,9 +122,11 @@ function dedupeById(list) {
 }
 
 /**
- * Normalise one deal. The server sends discount_pct and keeps the
- * list price inside attributes.original_price — both are honoured so
- * the discount badge always reflects the real list price.
+ * Normalise one market product for the shared MasonryCard.
+ * Keeps the real list price (attributes.original_price) so the
+ * card's discount pill only ever shows a genuine markdown, and
+ * maps the market feed's flat seller/location columns onto the
+ * shapes MasonryCard reads (formatCity, VerifiedBadge).
  */
 function normalizeDeal(raw) {
   if (!raw || typeof raw !== "object") return null;
@@ -159,159 +149,45 @@ function normalizeDeal(raw) {
   if (oldPrice <= price && pct > 0 && price > 0) {
     oldPrice = Math.round(price / (1 - pct / 100));
   }
+  const listPrice = oldPrice > price ? oldPrice : 0;
 
-  const rating = Number(raw.average_rating ?? raw.rating ?? 0);
   const reviews = Number(raw.reviews_count ?? raw.review_count ?? 0);
+  const engagement =
+    Number(raw.engagement_score || 0) ||
+    Number(raw.view_count || 0) + Number(raw.save_count || 0);
 
   return {
+    ...raw,
     id,
     title: raw.title ?? raw.name ?? raw.product_name ?? "Untitled Product",
     price,
-    oldPrice: oldPrice > price ? oldPrice : 0,
-    image: getImageUrl(raw),
     slug: raw.slug ?? raw.product_slug ?? String(id),
-    rating: Number.isFinite(rating) && rating > 0 ? Math.min(rating, 5) : 0,
+    image: getImageUrl(raw),
+    // List price → MasonryCard's discount pill + strikethrough.
+    attributes: { ...(raw.attributes || {}), original_price: listPrice },
+    // Location → MasonryCard's formatCity().
+    location_city: raw.location_city ?? raw.location?.city ?? "",
+    location_state: raw.location_state ?? raw.location?.state ?? "",
+    // Seller → MasonryCard's VerifiedBadge().
+    seller:
+      raw.seller ??
+      (raw.seller_name !== undefined || raw.seller_verified !== undefined
+        ? {
+            name: raw.seller_name,
+            verified: Boolean(raw.seller_verified ?? raw.verified),
+            avatar: raw.seller_avatar,
+          }
+        : undefined),
+    // Flat fields the toolbar / sort still reads.
+    oldPrice: listPrice,
     reviews: Number.isFinite(reviews) && reviews > 0 ? reviews : 0,
-    location:
-      raw.location?.label ??
-      [raw.location_city, raw.location_state].filter(Boolean).join(", ") ??
-      "",
-    isP2p: Boolean(raw.is_p2p),
-    engagement: Number(raw.engagement_score ?? 0),
-    created: raw.created_at ? Date.parse(raw.created_at) || 0 : 0,
+    engagement,
   };
 }
 
 /* ================================================================
    PRESENTATIONAL COMPONENTS
    ================================================================ */
-
-/* ── Star rating (pattern from MasonryCard / homepage) ───────── */
-const StarRating = memo(function StarRating({ rating, count }) {
-  const r = Number(rating) || 0;
-  if (r <= 0) return null;
-  const filled = Math.round(r);
-
-  return (
-    <div
-      className="lm-pcard-rating"
-      aria-label={`Rated ${r.toFixed(1)} out of 5`}
-    >
-      <span className="lm-stars" aria-hidden="true">
-        {[1, 2, 3, 4, 5].map((i) => (
-          <Star
-            key={i}
-            size={12}
-            strokeWidth={2}
-            className={i <= filled ? "on" : ""}
-            fill={i <= filled ? "currentColor" : "none"}
-          />
-        ))}
-      </span>
-      <span className="lm-rating-num">{r.toFixed(1)}</span>
-      {count > 0 && <span className="lm-rating-count">({count})</span>}
-    </div>
-  );
-});
-
-/* ── Deal card — same visual language as homepage product cards ─ */
-const DealCard = memo(function DealCard({ product, onClick }) {
-  const discount = calcDiscountPct(product.price, product.oldPrice) ?? 0;
-
-  const [wished, setWished] = useState(() => {
-    try {
-      return getWishlist()
-        .map(String)
-        .includes(String(product.id));
-    } catch {
-      return false;
-    }
-  });
-
-  const handleWish = useCallback(
-    (e) => {
-      e.stopPropagation();
-      setWished(!!toggleWishlistStorage(product.id));
-    },
-    [product.id]
-  );
-
-  const priceLabel = `${formatPrice?.(product.price) ?? `₦${product.price}`}${
-    discount > 0 ? ` (${discount}% off)` : ""
-  }`;
-
-  return (
-    <article
-      className="lm-pcard"
-      role="button"
-      tabIndex={0}
-      onClick={() => onClick(product)}
-      onKeyDown={(e) => {
-        if (e.key === "Enter" || e.key === " ") {
-          e.preventDefault();
-          onClick(product);
-        }
-      }}
-      aria-label={`${product.title}, ${priceLabel}`}
-    >
-      <div className="lm-pcard-img-wrap">
-        <img
-          className="lm-pcard-img"
-          src={product.image || PH}
-          alt={product.title}
-          loading="lazy"
-          decoding="async"
-          onError={(e) => {
-            const el = e.currentTarget;
-            if (el.dataset.fallback) return;
-            el.dataset.fallback = "1";
-            el.src = PH;
-          }}
-        />
-        {discount > 0 && <span className="lm-pcard-disc">-{discount}%</span>}
-        <button
-          type="button"
-          className={`lm-pcard-heart${wished ? " on" : ""}`}
-          onClick={handleWish}
-          aria-pressed={wished}
-          aria-label={
-            wished
-              ? `Remove ${product.title} from wishlist`
-              : `Add ${product.title} to wishlist`
-          }
-        >
-          <Heart size={15} fill={wished ? "currentColor" : "none"} />
-        </button>
-        {product.isP2p && (
-          <span className="ld-p2p-chip" aria-label="Peer-to-peer listing">
-            P2P
-          </span>
-        )}
-        {product.location && (
-          <span className="lm-pcard-loc">
-            <MapPin size={10} aria-hidden="true" />
-            {product.location}
-          </span>
-        )}
-      </div>
-
-      <div className="lm-pcard-body">
-        <h3 className="lm-pcard-title">{product.title}</h3>
-        <StarRating rating={product.rating} count={product.reviews} />
-        <div className="lm-pcard-pricing">
-          <span className="lm-pcard-price">
-            {formatPrice?.(product.price) ?? `₦${product.price}`}
-          </span>
-          {product.oldPrice > 0 && (
-            <span className="lm-pcard-old">
-              {formatPrice?.(product.oldPrice) ?? `₦${product.oldPrice}`}
-            </span>
-          )}
-        </div>
-      </div>
-    </article>
-  );
-});
 
 /* ── Skeleton grid ───────────────────────────────────────────── */
 function SkelGrid({ count = 12 }) {
@@ -362,7 +238,7 @@ export default function LoemartDealsPage() {
 
   /* ── state ──────────────────────────────────────────────── */
   const [items, setItems] = useState([]);
-  const [source, setSource] = useState("deals"); // "deals" | "fallback"
+  const [source, setSource] = useState("market"); // "market" | "market-alt"
   const [loading, setLoading] = useState(true);
   const [loadingMore, setLoadingMore] = useState(false);
   const [error, setError] = useState(null);
@@ -373,17 +249,49 @@ export default function LoemartDealsPage() {
   const [showScrollTop, setShowScrollTop] = useState(false);
 
   const itemsRef = useRef([]);
+  const feedModeRef = useRef(null); // "market" | "market-alt" — locked after first success
 
-  /* ── feed URLs ──────────────────────────────────────────── */
-  const buildDealsUrl = useCallback((pg = 0, sortVal = "newest") => {
-    const params = new URLSearchParams({
-      section: "deals",
-      limit: String(PAGE_SIZE),
-      page: String(pg),
-    });
-    const apiVal = SORT_OPTIONS.find((s) => s.value === sortVal)?.apiVal;
-    if (apiVal && apiVal !== "created_desc") params.set("sort", apiVal);
-    return `${API}/homepage?${params}`;
+  /* ── market catalog fetch (primary) with endpoint-chain
+         fallback — both read the same market.products catalog ── */
+  const fetchMarketPage = useCallback(async (pg, sortVal) => {
+    const apiVal =
+      SORT_OPTIONS.find((s) => s.value === sortVal)?.apiVal || "newest";
+    let primaryErr = null;
+
+    if (feedModeRef.current !== "market-alt") {
+      // Primary: /api/products with the page's ₦50k ceiling.
+      try {
+        const params = new URLSearchParams({
+          page: String(pg),
+          limit: String(PAGE_SIZE),
+          maxPrice: "50000",
+        });
+        if (apiVal !== "newest") params.set("sort", apiVal);
+        const res = await fetch(`${API}/products?${params}`);
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json();
+        const raw = extractProducts(json);
+        if (!Array.isArray(raw)) throw new Error("bad payload");
+        feedModeRef.current = "market";
+        return {
+          raw,
+          hasMore: json?.data?.pagination?.hasMore ?? raw.length >= PAGE_SIZE,
+          mode: "market",
+        };
+      } catch (err) {
+        primaryErr = err;
+      }
+    }
+
+    // Fallback: same catalog via mobileHelpers' endpoint chain
+    // (no price ceiling), so the page never dead-ends.
+    const fb = await fetchProductsPage(pg, PAGE_SIZE, apiVal);
+    const raw = extractProducts(fb);
+    if (pg === 1 && !raw.length) {
+      throw primaryErr || new Error("market feed unavailable");
+    }
+    feedModeRef.current = "market-alt";
+    return { raw, hasMore: Boolean(fb?.hasMore), mode: "market-alt" };
   }, []);
 
   /* ── apply a page of results ────────────────────────────── */
@@ -401,65 +309,47 @@ export default function LoemartDealsPage() {
     );
   }, []);
 
-  /* ── initial / sorted load, with market-feed fallback ───── */
+  /* ── initial / sorted load (market products) ────────────── */
   const loadFeed = useCallback(
     async (sortVal = "newest") => {
       setLoading(true);
       setError(null);
-      setPage(0);
+      setPage(1);
       itemsRef.current = [];
+      feedModeRef.current = null; // retry the primary endpoint on sort switch
       setItems([]);
 
       try {
-        const res = await fetch(buildDealsUrl(0, sortVal));
-        if (!res.ok) throw new Error(`HTTP ${res.status}`);
-        const data = await res.json();
-        setSource("deals");
-        applyPage(extractProducts(data), data.hasMore ?? data.meta?.has_more, false);
+        const { raw, hasMore: more, mode } = await fetchMarketPage(1, sortVal);
+        setSource(mode);
+        applyPage(raw, more, false);
       } catch (err) {
-        // Fallback: real discounted products from the market feed,
-        // so the page never dead-ends.
-        try {
-          const fbRaw = await fetchProductsPage?.(1, PAGE_SIZE);
-          const fbArr = extractProducts(fbRaw);
-          const discounted = fbArr
-            .map(normalizeDeal)
-            .filter((p) => p && p.oldPrice > p.price);
-          if (!discounted.length) throw err;
-          setSource("fallback");
-          itemsRef.current = dedupeById(discounted);
-          setItems(itemsRef.current);
-          setHasMore(false);
-        } catch (err2) {
-          console.error("[LoemartDealsPage] load failed:", err2);
-          setError("Could not load deals. Please try again.");
-        }
+        console.error("[LoemartDealsPage] load failed:", err);
+        setError("Could not load deals. Please try again.");
       } finally {
         setLoading(false);
       }
     },
-    [buildDealsUrl, applyPage]
+    [fetchMarketPage, applyPage]
   );
 
-  /* ── load more (deals feed only) ────────────────────────── */
+  /* ── load more (market pagination) ──────────────────────── */
   const loadMore = useCallback(async () => {
-    if (loadingMore || !hasMore || source !== "deals") return;
+    if (loadingMore || !hasMore) return;
     setLoadingMore(true);
     try {
       const next = page + 1;
-      const res = await fetch(buildDealsUrl(next, sort));
-      if (!res.ok) throw new Error(`HTTP ${res.status}`);
-      const data = await res.json();
-      applyPage(extractProducts(data), data.hasMore ?? data.meta?.has_more, true);
+      const { raw, hasMore: more } = await fetchMarketPage(next, sort);
+      applyPage(raw, more, true);
       setPage(next);
     } catch (err) {
       console.error("[LoemartDealsPage] loadMore:", err);
     } finally {
       setLoadingMore(false);
     }
-  }, [loadingMore, hasMore, source, page, sort, buildDealsUrl, applyPage]);
+  }, [loadingMore, hasMore, page, sort, fetchMarketPage, applyPage]);
 
-  /* ── sort switch re-fetches from page 0 ─────────────────── */
+  /* ── sort switch re-fetches from page 1 ─────────────────── */
   const switchSort = useCallback(
     (val) => {
       if (val === sort) return;
@@ -495,12 +385,8 @@ export default function LoemartDealsPage() {
   /* ── navigation ─────────────────────────────────────────── */
   const openProduct = useCallback(
     (product) => {
-      // Same click-tracking + route the P2P page uses.
-      fetch(`${API}/homepage/products/${product.id}/click`, {
-        method: "POST",
-        keepalive: true,
-      }).catch(() => {});
-      navigate(`${ROUTES.product}/${product.slug || product.id}`);
+      // Market products open on the market detail page (/shop/:slug).
+      navigate(getProductPath(product));
     },
     [navigate]
   );
@@ -590,13 +476,13 @@ export default function LoemartDealsPage() {
         <div className="lm-container">
           <span className="lm-eyebrow">
             <Zap size={13} strokeWidth={2.4} aria-hidden="true" />
-            Real discounts only
+            Fresh from the market
           </span>
           <h1>
             Cheap Deals. <em>Under ₦50,000.</em>
           </h1>
           <p>
-            Genuine discounts from sellers across Loemart — sorted your
+            Market products from sellers across Loemart — sorted your
             way, with list prices you can trust.
           </p>
         </div>
@@ -611,7 +497,7 @@ export default function LoemartDealsPage() {
                 <>
                   Showing <strong>{display.length}</strong>{" "}
                   {display.length === 1 ? "deal" : "deals"}
-                  {source === "deals" && (
+                  {source === "market" && (
                     <span className="ld-under-chip">Under ₦50,000</span>
                   )}
                 </>
@@ -661,11 +547,15 @@ export default function LoemartDealsPage() {
             <>
               <div className="lm-pgrid">
                 {display.map((p) => (
-                  <DealCard key={String(p.id)} product={p} onClick={openProduct} />
+                  <MasonryCard
+                    key={String(p.id)}
+                    product={p}
+                    onClick={openProduct}
+                  />
                 ))}
               </div>
 
-              {hasMore && source === "deals" && (
+              {hasMore && (
                 <div className="ld-more">
                   <button
                     type="button"
