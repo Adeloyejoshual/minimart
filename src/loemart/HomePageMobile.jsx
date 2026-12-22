@@ -800,7 +800,7 @@ export default function HomePageMobile({ user }) {
         items={sections.flash}
         limit={10}
         seeAllLabel="See All >"
-        onSeeAll={goSearchFilter('flash')}
+        onSeeAll={() => navigate("/flash-sales")}
         onItemClick={handleProductClick}
       />
 

@@ -168,6 +168,7 @@ import LatestPage from "./pages/Homepage/LatestPage";
 import NearbyPage from "./pages/Homepage/NearbyPage";
 import NearbyPageDesktop from "./desktop/NearbyPageDesktop";
 import DealsPage from "./pages/Homepage/DealsPage";
+import LoemartDealsPage from "./loemart/LoemartDealsPage";
 
 /* ============================================================
    PAGES — BUYER AUTHENTICATION
@@ -1883,6 +1884,18 @@ function AppInner() {
         <Route
           path="/deals"
           element={<DealsPage user={user} />}
+        />
+
+        {/* Standalone flash-sales page (destination of every
+            "See all →" deals link) — trailing-slash variant kept
+            so http://www.loemart.com/flash-sales/ resolves too. */}
+        <Route
+          path="/flash-sales"
+          element={<LoemartDealsPage />}
+        />
+        <Route
+          path="/flash-sales/"
+          element={<LoemartDealsPage />}
         />
 
         {/* BUYER AUTHENTICATION */}
