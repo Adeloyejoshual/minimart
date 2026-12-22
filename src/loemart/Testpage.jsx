@@ -46,11 +46,13 @@ import {
   fetchCampaigns,
   formatPrice,
   calcDiscountPct,
-  primaryImg,
   getProductPath,
   getWishlist,
   toggleWishlistStorage,
 } from "../loemart/mobile/mobileHelpers";
+
+/* ── Image resolution (shared with MasonryCard) ─────────────── */
+import { getImageUrl } from "../components/MasonryCard";
 
 /* ── Styles ──────────────────────────────────────────────────── */
 import "../styles/Testpage.css";
@@ -155,6 +157,10 @@ const TRUST_STRIP = [
   { Icon: MessageCircle, label: "Chat to buy" },
 ];
 
+// Placeholder used when a product has no resolvable image —
+// same fallback as src/components/MasonryCard.jsx.
+const PH = "https://placehold.co/600x500/e8e4dc/b0a89e?text=No+Image";
+
 const MARKETPLACE_COPY = {
   local: {
     tag: "Nearby",
@@ -227,8 +233,11 @@ function normalizeProduct(raw) {
       : raw.thumbnail
         ? [raw.thumbnail]
         : [];
-  const image =
-    primaryImg?.(raw) ?? images[0] ?? raw.image ?? raw.thumbnail ?? "";
+  // Resolve through MasonryCard's getImageUrl — handles image / main_image /
+  // thumbnail_url / images[] (string or {url}) and falls back to a real
+  // placeholder URL. (primaryImg() expects an images array, so passing the
+  // product here always returned a dead "/placeholder.png".)
+  const image = getImageUrl(raw);
 
   const rating = Number(
     raw.rating ?? raw.avg_rating ?? raw.seller_rating ?? 0
@@ -382,7 +391,7 @@ function EmptyState({ Icon = Package, text, actionLabel, onAction }) {
 function ProductCard({ product, onClick, source }) {
   const discount =
     calcDiscountPct?.(product.oldPrice, product.price) ?? 0;
-  const imgSrc = product.image || "/placeholder-product.svg";
+  const imgSrc = product.image || PH;
   const priceLabel = `${formatPrice?.(product.price) ?? `₦${product.price}`}${
     discount > 0 ? ` (${discount}% off)` : ""
   }`;
@@ -425,6 +434,14 @@ function ProductCard({ product, onClick, source }) {
           src={imgSrc}
           alt={product.title}
           loading="lazy"
+          decoding="async"
+          onError={(e) => {
+            // Broken/expired URL → swap once to the shared placeholder.
+            const el = e.currentTarget;
+            if (el.dataset.fallback) return;
+            el.dataset.fallback = "1";
+            el.src = PH;
+          }}
         />
         {discount > 0 && (
           <span className="lm-pcard-disc">-{discount}%</span>
