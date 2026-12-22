@@ -10,7 +10,7 @@ const DEFAULT_SLIDES = [
     title: 'Flash Sale Deals',
     subtitle: 'Up to 70% off verified tech, phones & fashion',
     ctaText: 'Shop Deals',
-    ctaLink: '/m/search?filter=flash',
+    ctaLink: '/flash-sales',
     bgGradient: 'linear-gradient(135deg, #ff6000 0%, #d83b00 100%)',
     image: '/assets/banner-flash.png'
   },

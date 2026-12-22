@@ -75,6 +75,7 @@ const ROUTES = {
   local: "/nearby",
   market: "/trending",
   deals: "/deals",
+  flashSales: "/flash-sales",
   latest: "/latest",
   sell: "/minimart/add",
   search: "/search",
@@ -1067,7 +1068,7 @@ export default function Testpage() {
                 </div>
                 <button
                   className="lm-see-all"
-                  onClick={() => navigate(ROUTES.deals)}
+                  onClick={() => navigate(ROUTES.flashSales)}
                 >
                   See all <ArrowRight size={13} aria-hidden="true" />
                 </button>

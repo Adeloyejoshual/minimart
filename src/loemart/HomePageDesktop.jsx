@@ -1148,7 +1148,11 @@ export default function HomePageDesktop({ user }) {
           <div className="mp-hero-actions lm-hero-actions-premium">
             <button type="button" className="lm-hero-cta-primary"
               style={{ background: `linear-gradient(135deg,${slide.accent},${slide.accent}99)` }}
-              onClick={() => document.getElementById("loemart-listings")?.scrollIntoView({ behavior:"smooth" })}>
+              onClick={() =>
+                slide.cta === "Shop Flash Sale"
+                  ? navigate("/flash-sales")
+                  : document.getElementById("loemart-listings")?.scrollIntoView({ behavior:"smooth" })
+              }>
               {slide.cta}
               <FiArrowRight size={15} className="lm-hero-cta-arrow" />
             </button>
