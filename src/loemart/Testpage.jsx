@@ -49,6 +49,7 @@ import {
   getProductPath,
   getWishlist,
   toggleWishlistStorage,
+  mixProducts,
 } from "../loemart/mobile/mobileHelpers";
 
 /* ── Image resolution (shared with MasonryCard) ─────────────── */
@@ -223,8 +224,16 @@ function normalizeProduct(raw) {
   const title =
     raw.title ?? raw.name ?? raw.product_name ?? "Untitled Product";
   const price = Number(raw.price ?? raw.current_price ?? raw.amount ?? 0);
+  // List price — every field the backend may carry it under, so the
+  // discount % always reflects the real list price.
   const oldPrice = Number(
-    raw.old_price ?? raw.original_price ?? raw.compare_at_price ?? 0
+    raw.old_price ??
+      raw.original_price ??
+      raw.list_price ??
+      raw.regular_price ??
+      raw.compare_at_price ??
+      raw.attributes?.original_price ??
+      0
   );
   const images = Array.isArray(raw.images)
     ? raw.images
@@ -389,8 +398,9 @@ function EmptyState({ Icon = Package, text, actionLabel, onAction }) {
 }
 
 function ProductCard({ product, onClick, source }) {
+  // calcDiscountPct(price, oldPrice) — current price first, list second.
   const discount =
-    calcDiscountPct?.(product.oldPrice, product.price) ?? 0;
+    calcDiscountPct?.(product.price, product.oldPrice) ?? 0;
   const imgSrc = product.image || PH;
   const priceLabel = `${formatPrice?.(product.price) ?? `₦${product.price}`}${
     discount > 0 ? ` (${discount}% off)` : ""
@@ -485,16 +495,10 @@ function ProductCard({ product, onClick, source }) {
             </span>
           )}
         </div>
-        {product.seller_name && (
+        {source === "local" && product.seller_name && (
           <p className="lm-pcard-seller">
-            {source === "local" ? (
-              <>
-                <MessageCircle size={11} aria-hidden="true" />
-                Chat with {product.seller_name}
-              </>
-            ) : (
-              <>by {product.seller_name}</>
-            )}
+            <MessageCircle size={11} aria-hidden="true" />
+            Chat with {product.seller_name}
           </p>
         )}
       </div>
@@ -577,8 +581,10 @@ export default function Testpage() {
         }
 
         if (!cancelled) {
-          setMarketProducts(mktArr);
-          setLocalProducts(locArr);
+          // Mix the feeds so each load shows a varied order instead of
+          // the API's raw list order.
+          setMarketProducts(mixProducts(mktArr));
+          setLocalProducts(mixProducts(locArr));
           setCampaigns(campArr);
         }
       } catch (err) {
