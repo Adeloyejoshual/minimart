@@ -308,6 +308,42 @@
   text-decoration: line-through;
 }
 
+/* Location line (same shape as components/MasonryCard's .masonry-loc) */
+.lsc__loc {
+  display: flex;
+  align-items: center;
+  gap: 3px;
+  font-size: 11.5px;
+  font-weight: 450;
+  line-height: 1.5;
+  color: #6b7280;
+  margin-top: -3px;
+  overflow: hidden;
+  white-space: nowrap;
+}
+
+.lsc__loc svg {
+  flex-shrink: 0;
+}
+
+.lsc__loc span {
+  overflow: hidden;
+  text-overflow: ellipsis;
+}
+
+/* Marketplace (public) results use MasonryCard.css's signature green
+   (`.masonry-price { color: #16a34a }`) — only here, so the two
+   marketplaces read as different at a glance. Loemart Market keeps
+   the loemart orange. */
+.lsc--marketplace .lsc__price {
+  color: #16a34a;
+}
+
+.lsc--marketplace .lsc__source {
+  background: rgba(22, 163, 74, 0.12);
+  color: #16a34a;
+}
+
 .lsc__cart {
   margin-top: auto;
   display: flex;

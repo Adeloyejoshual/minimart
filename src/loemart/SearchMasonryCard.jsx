@@ -3,7 +3,7 @@ import { useNavigate } from "react-router-dom";
 import { Heart, ShoppingBag } from "lucide-react";
 import axios from "axios";
 import { toast } from "react-hot-toast";
-import { getImageUrl } from "../components/MasonryCard";
+import { getImageUrl, formatCity, PinIcon } from "../components/MasonryCard";
 import {
   API,
   CART_KEY,
@@ -86,6 +86,7 @@ function SearchMasonryCard({
   const img = getImageUrl(product);
   const isMarket = !!product._market;
   const source = isMarket ? "Loemart Market" : "Marketplace";
+  const cityLabel = formatCity(product);
 
   const open = () => {
     if (id == null) return;
@@ -171,7 +172,7 @@ function SearchMasonryCard({
 
   return (
     <article
-      className="lsc"
+      className={`lsc${isMarket ? "" : " lsc--marketplace"}`}
       role="link"
       tabIndex={0}
       onClick={open}
@@ -205,6 +206,10 @@ function SearchMasonryCard({
         <div className="lsc__prices">
           <span className="lsc__price">{formatPrice(price)}</span>
           {pct > 0 && <span className="lsc__old">{formatPrice(oldPrice)}</span>}
+        </div>
+        <div className="lsc__loc">
+          <PinIcon size={10} />
+          <span>{cityLabel}</span>
         </div>
         {/* Marketplace (public) items are chat-based — buyers contact
             the seller instead of checking out, so only Loemart Market
