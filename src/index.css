@@ -104,7 +104,12 @@ body {
   min-height              : 100vh;
   min-height              : 100dvh;
   height                  : auto !important;
-  overflow-x              : hidden !important;
+  /* `clip`, not `hidden`: paired with overflow-y:visible, `hidden`
+     forces overflow-y to auto — that makes <body> a scroll container
+     that never scrolls itself, which silently breaks every
+     `position: sticky` header (lm-header pin-to-top). `clip` clips
+     identically without creating a scroll container. */
+  overflow-x              : clip !important;
   overflow-y              : visible !important;
   overscroll-behavior-y   : auto !important; /* Fixes mobile scroll freeze */
   touch-action            : pan-y !important;
