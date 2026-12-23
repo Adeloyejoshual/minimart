@@ -1528,7 +1528,9 @@
    18. RESPONSIVE — MOBILE NAV (≤ 700px)
 ══════════════════════════════════════════════════════════ */
 @media (max-width: 700px) {
-  .lm-header-actions .lm-hdr-btn span {
+  /* hide the Profile/Cart text labels (icon-only buttons) — but NOT
+     the .lm-cart-count badge, which must stay visible on mobile */
+  .lm-header-actions .lm-hdr-btn span:not(.lm-cart-count) {
     display: none;
   }
 
