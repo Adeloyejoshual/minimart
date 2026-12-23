@@ -207,10 +207,15 @@ function SearchMasonryCard({
           <span className="lsc__price">{formatPrice(price)}</span>
           {pct > 0 && <span className="lsc__old">{formatPrice(oldPrice)}</span>}
         </div>
-        <div className="lsc__loc">
-          <PinIcon size={10} />
-          <span>{cityLabel}</span>
-        </div>
+        {/* State/location: public P2P products only (as in
+            components/MasonryCard). Loemart Market cards don't
+            show state or the "Nigeria" fallback. */}
+        {!isMarket && (
+          <div className="lsc__loc">
+            <PinIcon size={10} />
+            <span>{cityLabel}</span>
+          </div>
+        )}
         {/* Marketplace (public) items are chat-based — buyers contact
             the seller instead of checking out, so only Loemart Market
             items get an add-to-cart button. */}

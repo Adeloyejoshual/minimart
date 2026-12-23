@@ -331,17 +331,30 @@
   text-overflow: ellipsis;
 }
 
-/* Marketplace (public) results use MasonryCard.css's signature green
-   (`.masonry-price { color: #16a34a }`) — only here, so the two
-   marketplaces read as different at a glance. Loemart Market keeps
-   the loemart orange. */
+/* Marketplace (public / P2P) cards are BLUE — blue-tinted card,
+   blue price and blue chip (the MasonryCard.css blue,
+   rgba(59, 130, 246, …)) — while Loemart Market cards stay
+   white + orange, so the two marketplaces read as different. */
+.lsc--marketplace {
+  background: #f3f7ff;
+  border-color: rgba(59, 130, 246, 0.24);
+}
+
+.lsc--marketplace:hover {
+  border-color: rgba(59, 130, 246, 0.45);
+}
+
+.lsc--marketplace .lsc__media {
+  background: #e9f0ff;
+}
+
 .lsc--marketplace .lsc__price {
-  color: #16a34a;
+  color: #2563eb;
 }
 
 .lsc--marketplace .lsc__source {
-  background: rgba(22, 163, 74, 0.12);
-  color: #16a34a;
+  background: rgba(59, 130, 246, 0.14);
+  color: #2563eb;
 }
 
 .lsc__cart {
