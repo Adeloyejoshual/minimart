@@ -86,7 +86,7 @@ const ROUTES = {
   search: "/0/search",
   product: "/product",
   campaign: "/campaign",
-  category: "/search",
+  category: "/0/category",
   // TODO: Verify the actual Local listing detail route
   localListing: "/nearby/listing",
 };
