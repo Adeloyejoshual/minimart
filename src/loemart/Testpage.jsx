@@ -79,7 +79,7 @@ const ROUTES = {
   featured: "/featured",
   latest: "/latest",
   sell: "/minimart/add",
-  search: "/search",
+  search: "/0/search",
   product: "/product",
   campaign: "/campaign",
   category: "/search",
