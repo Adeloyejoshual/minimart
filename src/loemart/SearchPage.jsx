@@ -7,12 +7,16 @@ import {
   ShoppingBag,
   ChevronLeft,
   ChevronRight,
+  Clock,
 } from "lucide-react";
 import SearchMasonryCard from "./SearchMasonryCard";
 import Footer from "../components/Footer";
 import {
   API,
   CART_KEY,
+  addToSearchHistory,
+  clearSearchHistory,
+  getSearchHistory,
   getWishlist,
   toggleWishlistStorage,
 } from "./mobile/mobileHelpers";
@@ -137,6 +141,10 @@ export default function CombinedSearchPage() {
   const [maxDraft, setMaxDraft] = useState(maxPriceParam);
   const abortRef = useRef(null);
 
+  /* ── search history (localStorage always; DB when logged in) ─ */
+  const [historyOpen, setHistoryOpen] = useState(false);
+  const [historyItems, setHistoryItems] = useState([]);
+
   /* keep the input in sync when the URL q changes */
   useEffect(() => {
     setSearchQuery(q);
@@ -151,6 +159,22 @@ export default function CombinedSearchPage() {
     setMinDraft(minPriceParam);
     setMaxDraft(maxPriceParam);
   }, [minPriceParam, maxPriceParam]);
+
+  /* record every search: localStorage always, CockroachDB when logged in */
+  useEffect(() => {
+    if (q.length < 2) return;
+    addToSearchHistory(q);
+    if (!isLoggedIn()) return;
+    const token = getAuthToken();
+    fetch(`${API}/search/history`, {
+      method: "POST",
+      headers: {
+        "Content-Type": "application/json",
+        ...(token ? { Authorization: `Bearer ${token}` } : {}),
+      },
+      body: JSON.stringify({ query: q }),
+    }).catch(() => {});
+  }, [q]);
 
   /* ── header cart count (server when logged in, guest mm_cart otherwise) ── */
   const refreshCart = useCallback(async () => {
@@ -292,6 +316,53 @@ export default function CombinedSearchPage() {
     if (t) navigate(`${ROUTES.search}?q=${encodeURIComponent(t)}`);
   };
 
+  /* ── history dropdown ─────────────────────────────────────── */
+  const loadHistory = useCallback(async () => {
+    const local = getSearchHistory();
+    if (!isLoggedIn()) {
+      setHistoryItems(local);
+      return;
+    }
+    try {
+      const token = getAuthToken();
+      const res = await fetch(`${API}/search/history`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) throw new Error("history");
+      const data = await res.json();
+      const remote = (Array.isArray(data?.history) ? data.history : [])
+        .map((h) => (typeof h === "string" ? h : h?.query))
+        .filter(Boolean);
+      const seen = new Set(remote.map((s) => s.toLowerCase()));
+      setHistoryItems(
+        [...remote, ...local.filter((s) => !seen.has(s.toLowerCase()))].slice(
+          0,
+          10
+        )
+      );
+    } catch {
+      setHistoryItems(local);
+    }
+  }, []);
+
+  const pickHistory = (term) => {
+    setHistoryOpen(false);
+    setSearchQuery(term);
+    navigate(`${ROUTES.search}?q=${encodeURIComponent(term)}`);
+  };
+
+  const clearAllHistory = () => {
+    clearSearchHistory();
+    setHistoryItems([]);
+    if (isLoggedIn()) {
+      const token = getAuthToken();
+      fetch(`${API}/search/history`, {
+        method: "DELETE",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      }).catch(() => {});
+    }
+  };
+
   const changeSort = (e) => {
     const next = new URLSearchParams(searchParams);
     const v = e.target.value;
@@ -368,19 +439,8 @@ export default function CombinedSearchPage() {
             Loe<span>mart</span>
           </a>
 
-          <form className="lm-search" role="search" onSubmit={handleHeaderSearch}>
-            <span className="lm-search-ic" aria-hidden="true">
-              <SearchIcon size={16} strokeWidth={2.5} />
-            </span>
-            <input
-              type="search"
-              placeholder="Search products, sellers, categories…"
-              value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
-              aria-label="Search Loemart"
-            />
-            <button type="submit">Search</button>
-          </form>
+          {/* Search lives once, in the page bar below — this header
+              keeps only navigation (logo / profile / cart). */}
 
           <div className="lm-header-actions">
             <button
@@ -418,19 +478,51 @@ export default function CombinedSearchPage() {
           list.
         </p>
 
-        <form className="lsp-search" onSubmit={handleHeaderSearch}>
-          <span className="lsp-search-ic" aria-hidden="true">
-            <SearchIcon size={18} strokeWidth={2.5} />
-          </span>
-          <input
-            type="search"
-            placeholder="Search both marketplaces…"
-            value={searchQuery}
-            onChange={(e) => setSearchQuery(e.target.value)}
-            aria-label="Search both marketplaces"
-          />
-          <button type="submit">Search</button>
-        </form>
+        <div className="lsp-search-wrap">
+          <form className="lsp-search" onSubmit={handleHeaderSearch}>
+            <span className="lsp-search-ic" aria-hidden="true">
+              <SearchIcon size={18} strokeWidth={2.5} />
+            </span>
+            <input
+              type="search"
+              placeholder="Search both marketplaces…"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onFocus={() => {
+                loadHistory();
+                setHistoryOpen(true);
+              }}
+              onBlur={() => setTimeout(() => setHistoryOpen(false), 140)}
+              aria-label="Search both marketplaces"
+            />
+            <button type="submit">Search</button>
+          </form>
+
+          {historyOpen && historyItems.length > 0 && (
+            <div className="lsp-history" aria-label="Recent searches">
+              <div className="lsp-history__head">
+                <span>
+                  <Clock size={13} aria-hidden="true" /> Recent searches
+                </span>
+                <button type="button" onClick={clearAllHistory}>
+                  Clear
+                </button>
+              </div>
+              {historyItems.map((term) => (
+                <button
+                  key={term}
+                  type="button"
+                  className="lsp-history__item"
+                  onMouseDown={(e) => e.preventDefault()}
+                  onClick={() => pickHistory(term)}
+                >
+                  <Clock size={13} aria-hidden="true" />
+                  <span>{term}</span>
+                </button>
+              ))}
+            </div>
+          )}
+        </div>
 
         <div className="lsp-bar">
           <span className="lsp-count">
