@@ -144,6 +144,7 @@ export default function CombinedSearchPage() {
   /* ── search history (localStorage always; DB when logged in) ─ */
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyItems, setHistoryItems] = useState([]);
+  const historyCloseRef = useRef(null);
 
   /* keep the input in sync when the URL q changes */
   useEffect(() => {
@@ -313,7 +314,10 @@ export default function CombinedSearchPage() {
   const handleHeaderSearch = (e) => {
     e.preventDefault();
     const t = searchQuery.trim();
-    if (t) navigate(`${ROUTES.search}?q=${encodeURIComponent(t)}`);
+    if (!t) return;
+    // record even when the URL q doesn't change (re-search of same term)
+    addToSearchHistory(t);
+    navigate(`${ROUTES.search}?q=${encodeURIComponent(t)}`);
   };
 
   /* ── history dropdown ─────────────────────────────────────── */
@@ -362,6 +366,15 @@ export default function CombinedSearchPage() {
       }).catch(() => {});
     }
   };
+
+  /* warm the list before the first focus (instant dropdown) and
+     cancel any pending blur-close on unmount */
+  useEffect(() => {
+    loadHistory();
+    return () => {
+      if (historyCloseRef.current) clearTimeout(historyCloseRef.current);
+    };
+  }, [loadHistory]);
 
   const changeSort = (e) => {
     const next = new URLSearchParams(searchParams);
@@ -413,6 +426,13 @@ export default function CombinedSearchPage() {
 
   const hasFilters =
     !!minPriceParam || !!maxPriceParam || sort !== "relevance";
+
+  /* dropdown list: filter by what's being typed, always have a shell
+     to render (empty state) so focusing the bar always shows something */
+  const historyNeedle = searchQuery.trim().toLowerCase();
+  const shownHistory = historyNeedle
+    ? historyItems.filter((s) => s.toLowerCase().includes(historyNeedle))
+    : historyItems;
 
   return (
     <div className="lm-test">
@@ -489,37 +509,56 @@ export default function CombinedSearchPage() {
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
               onFocus={() => {
+                if (historyCloseRef.current) {
+                  clearTimeout(historyCloseRef.current);
+                  historyCloseRef.current = null;
+                }
                 loadHistory();
                 setHistoryOpen(true);
               }}
-              onBlur={() => setTimeout(() => setHistoryOpen(false), 140)}
+              onBlur={() => {
+                historyCloseRef.current = setTimeout(
+                  () => setHistoryOpen(false),
+                  160
+                );
+              }}
               aria-label="Search both marketplaces"
             />
             <button type="submit">Search</button>
           </form>
 
-          {historyOpen && historyItems.length > 0 && (
+          {historyOpen && (
             <div className="lsp-history" aria-label="Recent searches">
               <div className="lsp-history__head">
                 <span>
                   <Clock size={13} aria-hidden="true" /> Recent searches
                 </span>
-                <button type="button" onClick={clearAllHistory}>
-                  Clear
-                </button>
+                {historyItems.length > 0 && (
+                  <button type="button" onClick={clearAllHistory}>
+                    Clear
+                  </button>
+                )}
               </div>
-              {historyItems.map((term) => (
-                <button
-                  key={term}
-                  type="button"
-                  className="lsp-history__item"
-                  onMouseDown={(e) => e.preventDefault()}
-                  onClick={() => pickHistory(term)}
-                >
-                  <Clock size={13} aria-hidden="true" />
-                  <span>{term}</span>
-                </button>
-              ))}
+              {shownHistory.length === 0 ? (
+                <p className="lsp-history__empty">
+                  {historyItems.length === 0
+                    ? "No recent searches yet — what you search will show up here."
+                    : "No recent searches match what you've typed."}
+                </p>
+              ) : (
+                shownHistory.map((term) => (
+                  <button
+                    key={term}
+                    type="button"
+                    className="lsp-history__item"
+                    onMouseDown={(e) => e.preventDefault()}
+                    onClick={() => pickHistory(term)}
+                  >
+                    <Clock size={13} aria-hidden="true" />
+                    <span>{term}</span>
+                  </button>
+                ))
+              )}
             </div>
           )}
         </div>
