@@ -215,12 +215,17 @@ function isLoggedIn() {
 
 function readGuestCount() {
   try {
-    const raw = localStorage.getItem("guest_cart");
+    // mm_cart is the app-wide guest cart key (Navbar, App, HomePage*).
+    // (This used to read "guest_cart", which nothing ever writes → 0.)
+    const raw = localStorage.getItem("mm_cart");
     if (!raw) return 0;
-    const items = JSON.parse(raw);
-    return Array.isArray(items)
-      ? items.reduce((s, i) => s + (i.qty || 1), 0)
-      : 0;
+    const parsed = JSON.parse(raw);
+    const items = Array.isArray(parsed)
+      ? parsed
+      : Array.isArray(parsed?.items)
+      ? parsed.items
+      : [];
+    return items.reduce((s, i) => s + (i.qty ?? i.quantity ?? 1), 0);
   } catch {
     return 0;
   }
@@ -548,6 +553,7 @@ export default function Testpage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [searchHistOpen, setSearchHistOpen] = useState(false);
   const [searchHistItems, setSearchHistItems] = useState([]);
+  const [searchBarHidden, setSearchBarHidden] = useState(false);
   const [countdown, setCountdown] = useState("00:00:00");
   const [showScrollTop, setShowScrollTop] = useState(false);
   const [cartCount, setCartCount] = useState(0);
@@ -555,6 +561,7 @@ export default function Testpage() {
   const menuBtnRef = useRef(null);
   const searchInputRef = useRef(null);
   const searchHistTimerRef = useRef(null);
+  const scrollTimerRef = useRef(null);
 
   /* ── data fetching ──────────────────────────────────────── */
   useEffect(() => {
@@ -622,14 +629,23 @@ export default function Testpage() {
     };
   }, []);
 
-  /* ── cart count (FIX 5: uses API base, not bare /api) ──── */
+  /* ── cart count beside Profile: guests read the local mm_cart
+     (the app-wide key), logged-in users read the server cart;
+     re-count on every cart-updated / storage event ─────────── */
   useEffect(() => {
     let cancelled = false;
 
     async function loadCart() {
       const token = getAuthToken();
+
+      if (!token) {
+        // guest cart lives in localStorage — no API round-trip
+        if (!cancelled) setCartCount(readGuestCount());
+        return;
+      }
+
       const headers = { "Content-Type": "application/json" };
-      if (token) headers.Authorization = `Bearer ${token}`;
+      headers.Authorization = `Bearer ${token}`;
 
       try {
         const res = await fetch(`${API}/cart`, {
@@ -657,9 +673,14 @@ export default function Testpage() {
       }
     }
 
+    const onCartChange = () => loadCart();
     loadCart();
+    window.addEventListener("cart-updated", onCartChange);
+    window.addEventListener("storage", onCartChange);
     return () => {
       cancelled = true;
+      window.removeEventListener("cart-updated", onCartChange);
+      window.removeEventListener("storage", onCartChange);
     };
   }, []);
 
@@ -859,6 +880,38 @@ export default function Testpage() {
     };
   }, []);
 
+  /* Scroll down → the header search bar collapses; scrolling up or
+     simply stopping (debounced) brings it back. */
+  useEffect(() => {
+    let lastY = window.scrollY;
+
+    const onScroll = () => {
+      const y = window.scrollY;
+      const delta = y - lastY;
+
+      if (delta > 6 && y > 140) {
+        setSearchBarHidden(true);
+        setSearchHistOpen(false); // don't leave the dropdown floating
+      } else if (delta < -6) {
+        setSearchBarHidden(false); // scrolling up → show immediately
+      }
+      lastY = y;
+
+      // "user stopped scrolling" → show the bar again
+      if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+      scrollTimerRef.current = setTimeout(
+        () => setSearchBarHidden(false),
+        240
+      );
+    };
+
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      window.removeEventListener("scroll", onScroll);
+      if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
+    };
+  }, []);
+
   const handleSearch = (e) => {
     e.preventDefault();
     const t = searchQuery.trim();
@@ -906,7 +959,11 @@ export default function Testpage() {
   return (
     <div className="lm-test">
       {/* ──────── 1. HEADER + SEARCH ──────── */}
-      <header className="lm-header">
+      <header
+        className={`lm-header${
+          searchBarHidden ? " lm-header--bar-hidden" : ""
+        }`}
+      >
         <div className="lm-container lm-header-inner">
           <button
             className="lm-mobile-menu-btn"
@@ -951,9 +1008,15 @@ export default function Testpage() {
             onSubmit={handleSearch}
             onMouseDown={(e) => {
               const tag = e.target.tagName;
+              if (tag === "BUTTON") return;
+              if (tag === "INPUT") {
+                // re-open even when the input already has focus
+                // (e.g. right after the bar was scrolled back in)
+                openSearchHist();
+                return;
+              }
               // the icon/padding are spans — focus the input (which
               // opens recent searches) for any non-input/button click
-              if (tag === "INPUT" || tag === "BUTTON") return;
               e.preventDefault();
               searchInputRef.current?.focus();
             }}
