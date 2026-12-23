@@ -93,7 +93,9 @@
   top: calc(100% + 6px);
   left: 0;
   right: 0;
-  z-index: 30;
+  /* above the sticky lm-header (z-index: 100) so the panel is never
+     hidden behind it when the bar is scrolled near the top */
+  z-index: 120;
   background: #fff;
   border: 1px solid #e6e6ea;
   border-radius: 12px;

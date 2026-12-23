@@ -145,6 +145,7 @@ export default function CombinedSearchPage() {
   const [historyOpen, setHistoryOpen] = useState(false);
   const [historyItems, setHistoryItems] = useState([]);
   const historyCloseRef = useRef(null);
+  const searchInputRef = useRef(null);
 
   /* keep the input in sync when the URL q changes */
   useEffect(() => {
@@ -317,6 +318,7 @@ export default function CombinedSearchPage() {
     if (!t) return;
     // record even when the URL q doesn't change (re-search of same term)
     addToSearchHistory(t);
+    setHistoryOpen(false);
     navigate(`${ROUTES.search}?q=${encodeURIComponent(t)}`);
   };
 
@@ -349,6 +351,18 @@ export default function CombinedSearchPage() {
     }
   }, []);
 
+  /* shared open path: cancels the pending blur-close, refreshes the
+     list and shows the panel — used by focus AND by clicks anywhere
+     on the bar (the icon/padding are spans and don't focus the input) */
+  const openHistory = useCallback(() => {
+    if (historyCloseRef.current) {
+      clearTimeout(historyCloseRef.current);
+      historyCloseRef.current = null;
+    }
+    loadHistory();
+    setHistoryOpen(true);
+  }, [loadHistory]);
+
   const pickHistory = (term) => {
     setHistoryOpen(false);
     setSearchQuery(term);
@@ -375,6 +389,19 @@ export default function CombinedSearchPage() {
       if (historyCloseRef.current) clearTimeout(historyCloseRef.current);
     };
   }, [loadHistory]);
+
+  /* Surface recent searches as soon as the page opens with no query
+     (mount-only: `q` is the initial value), and dismiss the panel on
+     any click outside the search bar. */
+  useEffect(() => {
+    if (!q) setHistoryOpen(true);
+    const onDocDown = (e) => {
+      if (!e.target?.closest?.(".lsp-search-wrap")) setHistoryOpen(false);
+    };
+    document.addEventListener("mousedown", onDocDown);
+    return () => document.removeEventListener("mousedown", onDocDown);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, []);
 
   const changeSort = (e) => {
     const next = new URLSearchParams(searchParams);
@@ -498,24 +525,30 @@ export default function CombinedSearchPage() {
           list.
         </p>
 
-        <div className="lsp-search-wrap">
+        <div
+          className="lsp-search-wrap"
+          onMouseDown={(e) => {
+            const tag = e.target.tagName;
+            // The icon and padding are spans — clicking them wouldn't
+            // focus the input, so focus it (and open recent searches)
+            // for any non-input/button click on the bar.
+            if (tag === "INPUT" || tag === "BUTTON") return;
+            e.preventDefault();
+            searchInputRef.current?.focus();
+            openHistory();
+          }}
+        >
           <form className="lsp-search" onSubmit={handleHeaderSearch}>
             <span className="lsp-search-ic" aria-hidden="true">
               <SearchIcon size={18} strokeWidth={2.5} />
             </span>
             <input
+              ref={searchInputRef}
               type="search"
               placeholder="Search both marketplaces…"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
-              onFocus={() => {
-                if (historyCloseRef.current) {
-                  clearTimeout(historyCloseRef.current);
-                  historyCloseRef.current = null;
-                }
-                loadHistory();
-                setHistoryOpen(true);
-              }}
+              onFocus={openHistory}
               onBlur={() => {
                 historyCloseRef.current = setTimeout(
                   () => setHistoryOpen(false),
