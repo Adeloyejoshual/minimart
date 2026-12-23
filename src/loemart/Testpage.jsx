@@ -88,12 +88,16 @@ const ROUTES = {
 };
 
 // TODO: Verify these keys match your real authentication system.
+// marketplace_token is the key App.jsx writes the buyer session to
+// (checked first, like HomePageMobile); legacy keys are fallbacks.
 const AUTH_TOKEN_KEYS = [
+  "marketplace_token",
   "token",
   "buyer_token",
   "auth_token",
   "access_token",
   "lm_token",
+  "lm-token",
   "jwt",
 ];
 
@@ -870,10 +874,10 @@ export default function Testpage() {
               onClick={() =>
                 navigate(isLoggedIn() ? ROUTES.account : ROUTES.login)
               }
-              aria-label={isLoggedIn() ? "My account" : "Log in"}
+              aria-label={isLoggedIn() ? "Profile" : "Login or register"}
             >
               <User size={18} strokeWidth={2.2} aria-hidden="true" />
-              <span>{isLoggedIn() ? "Account" : "Log In"}</span>
+              <span>{isLoggedIn() ? "Profile" : "Login or Register"}</span>
             </button>
             <button
               className="lm-hdr-btn lm-cart-btn-wrap"
@@ -931,7 +935,7 @@ export default function Testpage() {
               isLoggedIn() ? ROUTES.account : ROUTES.login
             )}
           >
-            {isLoggedIn() ? "My Account" : "Log In"}
+            {isLoggedIn() ? "Profile" : "Login or Register"}
           </button>
         </nav>
       </div>
