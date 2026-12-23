@@ -816,7 +816,7 @@ export default function SearchPage({ user }) {
     /* ── Category browse mode (/search?category=slug, no q) ──
        Served from the SAME market catalog /m/search used
        (/api/products?category=…). Sort + price URL filters map
-       across; the public text search below is untouched. ── */
+       across; the text search below queries BOTH marketplaces. ── */
     if (categoryMode) {
       abortRef.current?.abort();
       abortRef.current = new AbortController();
@@ -904,7 +904,16 @@ export default function SearchPage({ user }) {
     if (state)       params.set("state", state);
     if (city)        params.set("city", city);
 
-    try {
+    /* The search page spans TWO marketplaces: the public catalog
+       (/api/search) and the Loemart Market catalog
+       (/api/products?search=…). Both are fetched together and woven
+       into one grid with a combined total. The market endpoint has no
+       public-only filters (category_id / condition / state / city), so
+       while any of those is active the market side is skipped and only
+       public results show. Market failures degrade to public-only. */
+    const marketOk = !category_id && !condition && !state && !city;
+
+    const pubPromise = (async () => {
       const res = await fetch(`${API}/search?${params}`, {
         signal: abortRef.current.signal,
       });
@@ -912,9 +921,62 @@ export default function SearchPage({ user }) {
         const body = await res.json().catch(() => ({}));
         throw new Error(body.message || `HTTP ${res.status}`);
       }
-      const data = await res.json();
-      setProducts(data.products || []);
-      setMeta(data.meta || null);
+      return res.json();
+    })();
+
+    const mktPromise = marketOk
+      ? (async () => {
+          const mp = new URLSearchParams({
+            search: query,
+            page: String(page + 1), // market paging is 1-based
+            limit: String(PAGE_SIZE),
+            sort: sort || "relevance",
+          });
+          if (min_price) mp.set("minPrice", min_price);
+          if (max_price) mp.set("maxPrice", max_price);
+          try {
+            const r = await fetch(`${API}/products?${mp}`, {
+              signal: abortRef.current.signal,
+            });
+            if (!r.ok) return null;
+            return await r.json();
+          } catch (e) {
+            if (e.name === "AbortError") throw e;
+            return null;
+          }
+        })()
+      : Promise.resolve(null);
+
+    try {
+      const [data, mkt] = await Promise.all([pubPromise, mktPromise]);
+
+      const pub = Array.isArray(data.products) ? data.products : [];
+      const mktRows = Array.isArray(mkt?.data?.products)
+        ? mkt.data.products
+        : [];
+      const marketNorm = mktRows.map(normalizeMarketRow).filter(Boolean);
+
+      // Round-robin weave: public relevance first, market results interleaved.
+      const merged = [];
+      const pairs = Math.max(pub.length, marketNorm.length);
+      for (let i = 0; i < pairs; i++) {
+        if (i < pub.length) merged.push(pub[i]);
+        if (i < marketNorm.length) merged.push(marketNorm[i]);
+      }
+
+      const pubMeta = data.meta || {};
+      const pag = mkt?.data?.pagination || {};
+      const pubTotal =
+        typeof pubMeta.total === "number" ? pubMeta.total : pub.length;
+      const mktTotal =
+        typeof pag.total === "number" ? pag.total : marketNorm.length;
+
+      setProducts(merged);
+      setMeta({
+        ...pubMeta,
+        total: pubTotal + mktTotal,
+        has_more: pubMeta.has_more === true || pag.hasMore === true,
+      });
       setAggregations(
         data.aggregations || {
           price: { min: 0, max: 0 },
