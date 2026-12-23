@@ -225,14 +225,18 @@ router.get("/", async (req, res) => {
     const offsetIdx = p++;
 
     if (isSearch) {
-      const { rows } = await pool.query(
-        `${FULL_PRODUCT_SELECT} ${where} ORDER BY ${order}
-         LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
-        [...queryParams, limit + 1, offset]
-      );
+      const [{ rows }, countRes] = await Promise.all([
+        pool.query(
+          `${FULL_PRODUCT_SELECT} ${where} ORDER BY ${order}
+           LIMIT $${limitIdx} OFFSET $${offsetIdx}`,
+          [...queryParams, limit + 1, offset]
+        ),
+        pool.query(`SELECT COUNT(*) FROM market.products p ${where}`, params),
+      ]);
 
       const hasMore = rows.length > limit;
       const products = hasMore ? rows.slice(0, limit) : rows;
+      const total = parseInt(countRes.rows[0]?.count || 0, 10);
 
       ok(res, {
         data: {
@@ -240,10 +244,10 @@ router.get("/", async (req, res) => {
           sort: seedParam ? "random" : sort,
           seed: seedParam ? rawSeed : null,
           pagination: {
-            total: null,
+            total,
             page,
             limit,
-            totalPages: null,
+            totalPages: Math.max(1, Math.ceil(total / limit)),
             hasMore,
           },
         },
