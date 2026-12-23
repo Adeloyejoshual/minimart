@@ -11,6 +11,7 @@ import {
   Menu,
   X,
   Search as SearchIcon,
+  Clock,
   User,
   ShoppingBag,
   MapPin,
@@ -50,6 +51,9 @@ import {
   getWishlist,
   toggleWishlistStorage,
   mixProducts,
+  getSearchHistory,
+  addToSearchHistory,
+  clearSearchHistory,
 } from "../loemart/mobile/mobileHelpers";
 
 /* ── Image resolution (shared with MasonryCard) ─────────────── */
@@ -542,11 +546,15 @@ export default function Testpage() {
   const [loading, setLoading] = useState(true);
   const [menuOpen, setMenuOpen] = useState(false);
   const [searchQuery, setSearchQuery] = useState("");
+  const [searchHistOpen, setSearchHistOpen] = useState(false);
+  const [searchHistItems, setSearchHistItems] = useState([]);
   const [countdown, setCountdown] = useState("00:00:00");
   const [showScrollTop, setShowScrollTop] = useState(false);
   const [cartCount, setCartCount] = useState(0);
 
   const menuBtnRef = useRef(null);
+  const searchInputRef = useRef(null);
+  const searchHistTimerRef = useRef(null);
 
   /* ── data fetching ──────────────────────────────────────── */
   useEffect(() => {
@@ -769,14 +777,101 @@ export default function Testpage() {
     [navigate]
   );
 
-  const handleSearch = (e) => {
-    e.preventDefault();
-    if (searchQuery.trim()) {
-      navigate(
-        `${ROUTES.search}?q=${encodeURIComponent(searchQuery.trim())}`
+  /* ── recent searches on the header bar (same history as /0/search) ─ */
+  const loadSearchHistory = useCallback(async () => {
+    const local = getSearchHistory().filter((t) => typeof t === "string");
+    if (!isLoggedIn()) {
+      setSearchHistItems(local);
+      return;
+    }
+    try {
+      const token = getAuthToken();
+      const res = await fetch(`${API}/search/history`, {
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      });
+      if (!res.ok) throw new Error("history unavailable");
+      const data = await res.json();
+      const remote = (data.history || [])
+        .map((h) => (typeof h === "string" ? h : h?.query))
+        .filter(Boolean);
+      const seen = new Set();
+      setSearchHistItems(
+        [...remote, ...local]
+          .filter((t) => {
+            const k = String(t).toLowerCase();
+            if (seen.has(k)) return false;
+            seen.add(k);
+            return true;
+          })
+          .slice(0, 10)
       );
+    } catch {
+      setSearchHistItems(local);
+    }
+  }, []);
+
+  const openSearchHist = useCallback(() => {
+    if (searchHistTimerRef.current) {
+      clearTimeout(searchHistTimerRef.current);
+      searchHistTimerRef.current = null;
+    }
+    loadSearchHistory();
+    setSearchHistOpen(true);
+  }, [loadSearchHistory]);
+
+  const closeSearchHistSoon = () => {
+    searchHistTimerRef.current = setTimeout(
+      () => setSearchHistOpen(false),
+      160
+    );
+  };
+
+  const pickSearchHist = (term) => {
+    setSearchHistOpen(false);
+    setSearchQuery(term);
+    addToSearchHistory(term);
+    navigate(`${ROUTES.search}?q=${encodeURIComponent(term)}`);
+  };
+
+  const clearSearchHist = () => {
+    clearSearchHistory();
+    setSearchHistItems([]);
+    if (isLoggedIn()) {
+      const token = getAuthToken();
+      fetch(`${API}/search/history`, {
+        method: "DELETE",
+        headers: token ? { Authorization: `Bearer ${token}` } : {},
+      }).catch(() => {});
     }
   };
+
+  /* dismiss on outside click; cancel any pending close on unmount */
+  useEffect(() => {
+    const onDocDown = (e) => {
+      if (!e.target?.closest?.(".lm-search")) setSearchHistOpen(false);
+    };
+    document.addEventListener("mousedown", onDocDown);
+    return () => {
+      document.removeEventListener("mousedown", onDocDown);
+      if (searchHistTimerRef.current) {
+        clearTimeout(searchHistTimerRef.current);
+      }
+    };
+  }, []);
+
+  const handleSearch = (e) => {
+    e.preventDefault();
+    const t = searchQuery.trim();
+    if (!t) return;
+    addToSearchHistory(t); // record even when the URL q doesn't change
+    setSearchHistOpen(false);
+    navigate(`${ROUTES.search}?q=${encodeURIComponent(t)}`);
+  };
+
+  const searchNeedle = searchQuery.trim().toLowerCase();
+  const shownSearchHist = searchNeedle
+    ? searchHistItems.filter((s) => s.toLowerCase().includes(searchNeedle))
+    : searchHistItems;
 
   const closeMenu = () => setMenuOpen(false);
 
@@ -854,18 +949,64 @@ export default function Testpage() {
             className="lm-search"
             role="search"
             onSubmit={handleSearch}
+            onMouseDown={(e) => {
+              const tag = e.target.tagName;
+              // the icon/padding are spans — focus the input (which
+              // opens recent searches) for any non-input/button click
+              if (tag === "INPUT" || tag === "BUTTON") return;
+              e.preventDefault();
+              searchInputRef.current?.focus();
+            }}
           >
             <span className="lm-search-ic" aria-hidden="true">
               <SearchIcon size={16} strokeWidth={2.5} />
             </span>
             <input
+              ref={searchInputRef}
               type="search"
               placeholder="Search products, sellers, categories…"
               value={searchQuery}
               onChange={(e) => setSearchQuery(e.target.value)}
+              onFocus={openSearchHist}
+              onBlur={closeSearchHistSoon}
               aria-label="Search Loemart"
             />
             <button type="submit">Search</button>
+
+            {searchHistOpen && (
+              <div className="lm-search-hist" aria-label="Recent searches">
+                <div className="lm-search-hist__head">
+                  <span>
+                    <Clock size={13} aria-hidden="true" /> Recent searches
+                  </span>
+                  {searchHistItems.length > 0 && (
+                    <button type="button" onClick={clearSearchHist}>
+                      Clear
+                    </button>
+                  )}
+                </div>
+                {shownSearchHist.length === 0 ? (
+                  <p className="lm-search-hist__empty">
+                    {searchHistItems.length === 0
+                      ? "No recent searches yet — what you search will show up here."
+                      : "No recent searches match what you've typed."}
+                  </p>
+                ) : (
+                  shownSearchHist.map((term) => (
+                    <button
+                      key={term}
+                      type="button"
+                      className="lm-search-hist__item"
+                      onMouseDown={(ev) => ev.preventDefault()}
+                      onClick={() => pickSearchHist(term)}
+                    >
+                      <Clock size={13} aria-hidden="true" />
+                      <span>{term}</span>
+                    </button>
+                  ))
+                )}
+              </div>
+            )}
           </form>
 
           <div className="lm-header-actions">
