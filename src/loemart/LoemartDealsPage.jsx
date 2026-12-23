@@ -38,6 +38,7 @@ import {
 /* ── Data layer (market catalog + shared helpers) ────────────── */
 import {
   API,
+  CART_KEY,
   fetchProductsPage,
   mixProducts,
   getWishlist,
@@ -110,6 +111,17 @@ function getAuthToken() {
 
 function isLoggedIn() {
   return !!getAuthToken();
+}
+
+function readGuestCount() {
+  try {
+    const items = JSON.parse(localStorage.getItem(CART_KEY) || "[]");
+    return Array.isArray(items)
+      ? items.reduce((s, i) => s + (Number(i.qty) || 1), 0)
+      : 0;
+  } catch {
+    return 0;
+  }
 }
 
 function extractProducts(data) {
@@ -269,6 +281,47 @@ export default function LoemartDealsPage() {
   const [sort, setSort] = useState("newest");
   const [searchQuery, setSearchQuery] = useState("");
   const [showScrollTop, setShowScrollTop] = useState(false);
+
+  /* ── header cart count (server when logged in, guest mm_cart otherwise) ─ */
+  const [cartCount, setCartCount] = useState(0);
+
+  const refreshCart = useCallback(async () => {
+    const token = getAuthToken();
+    const headers = { "Content-Type": "application/json" };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    try {
+      const res = await fetch(`${API}/cart`, {
+        headers,
+        credentials: "include",
+      });
+      if (!res.ok) {
+        setCartCount(readGuestCount());
+        return;
+      }
+      const data = await res.json();
+      const items = data?.items ?? data?.data?.items ?? data?.cart ?? [];
+      setCartCount(
+        Array.isArray(items)
+          ? items.reduce(
+              (s, i) => s + (Number(i.qty) || Number(i.quantity) || 1),
+              0
+            )
+          : 0
+      );
+    } catch {
+      setCartCount(readGuestCount());
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshCart();
+    const onCart = () => {
+      if (getAuthToken()) refreshCart();
+      else setCartCount(readGuestCount());
+    };
+    window.addEventListener("cart-updated", onCart);
+    return () => window.removeEventListener("cart-updated", onCart);
+  }, [refreshCart]);
 
   /* ── wishlist (localStorage-backed, like the DealCard before) ─ */
   const [wishedIds, setWishedIds] = useState(() => {
@@ -497,12 +550,15 @@ export default function LoemartDealsPage() {
               <span>{isLoggedIn() ? "Profile" : "Login or Register"}</span>
             </button>
             <button
-              className="lm-hdr-btn"
+              className="lm-hdr-btn lm-cart-btn-wrap"
               onClick={() => navigate(ROUTES.cart)}
-              aria-label="Cart"
+              aria-label={`Cart, ${cartCount} items`}
             >
               <ShoppingBag size={18} strokeWidth={2.2} aria-hidden="true" />
               <span>Cart</span>
+              {cartCount > 0 && (
+                <span className="lm-cart-count">{cartCount}</span>
+              )}
             </button>
           </div>
         </div>
