@@ -68,10 +68,10 @@ const API = `${BASE_URL}/api`;
 
 const ROUTES = {
   home: "/loemart",
-  cart: "/cart",
-  login: "/login",
+  cart: "/shop/cart",
+  login: "/auth",
   signup: "/signup",
-  account: "/account",
+  account: "/profile",
   local: "/nearby",
   market: "/trending",
   deals: "/deals",
