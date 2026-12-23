@@ -1,0 +1,549 @@
+import { useCallback, useEffect, useRef, useState } from "react";
+import { useNavigate, useSearchParams } from "react-router-dom";
+import {
+  ArrowLeft,
+  Search as SearchIcon,
+  User,
+  ShoppingBag,
+  ChevronLeft,
+  ChevronRight,
+} from "lucide-react";
+import SearchMasonryCard from "./SearchMasonryCard";
+import Footer from "../components/Footer";
+import {
+  API,
+  CART_KEY,
+  getWishlist,
+  toggleWishlistStorage,
+} from "./mobile/mobileHelpers";
+import "../styles/Testpage.css";
+import "../styles/LoemartDealsPage.css";
+import "../styles/LoemartSearchPage.css";
+
+const PAGE_SIZE = 24;
+
+const ROUTES = {
+  home: "/loemart",
+  cart: "/shop/cart",
+  login: "/auth",
+  account: "/profile",
+  search: "/0/search",
+};
+
+const AUTH_TOKEN_KEYS = [
+  "marketplace_token",
+  "token",
+  "buyer_token",
+  "auth_token",
+  "access_token",
+  "lm_token",
+  "lm-token",
+  "jwt",
+];
+
+function getAuthToken() {
+  try {
+    for (const key of AUTH_TOKEN_KEYS) {
+      const v = localStorage.getItem(key);
+      if (v) return v;
+    }
+  } catch {
+    /* storage blocked */
+  }
+  return null;
+}
+
+function isLoggedIn() {
+  return !!getAuthToken();
+}
+
+function readGuestCount() {
+  try {
+    const items = JSON.parse(localStorage.getItem(CART_KEY) || "[]");
+    return Array.isArray(items)
+      ? items.reduce((s, i) => s + (Number(i.qty) || 1), 0)
+      : 0;
+  } catch {
+    return 0;
+  }
+}
+
+const SORTS = [
+  { value: "relevance", label: "Relevance" },
+  { value: "newest", label: "Newest" },
+  { value: "price_asc", label: "Price: Low to High" },
+  { value: "price_desc", label: "Price: High to Low" },
+];
+
+/* Market row → the shared card's shape (source flag `_market` kept) */
+const normalizeMarketRow = (raw) => {
+  if (!raw || typeof raw !== "object") return null;
+  const id = raw.id ?? raw.product_id ?? raw._id ?? raw.uuid;
+  if (id == null) return null;
+  const price = Number(raw.price ?? 0);
+  const orig = Number(
+    raw.original_price ?? raw.attributes?.original_price ?? 0
+  );
+  return {
+    ...raw,
+    _market: true,
+    id,
+    title: raw.title ?? raw.name ?? "Untitled Product",
+    price,
+    original_price: orig,
+    attributes: { ...(raw.attributes || {}), original_price: orig },
+    images:
+      Array.isArray(raw.images) && raw.images.length
+        ? raw.images
+        : raw.image || raw.main_image || raw.thumbnail_url
+        ? [{ url: raw.image ?? raw.main_image ?? raw.thumbnail_url }]
+        : [],
+    slug: raw.slug ?? String(id),
+  };
+};
+
+/* ══════════════════════════════════════════════════════════════
+   Combined-marketplace search — /0/search
+   Every query hits BOTH catalogs in parallel and weaves them into
+   one grid with a combined total:
+   - public catalog  → GET /api/search
+   - Loemart Market  → GET /api/products?search=…
+   (src/pages/SearchPage.jsx — the previous /search page — is
+   intentionally left untouched.)
+══════════════════════════════════════════════════════════════ */
+export default function CombinedSearchPage() {
+  const navigate = useNavigate();
+  const [searchParams, setSearchParams] = useSearchParams();
+
+  const q = (searchParams.get("q") || "").trim();
+  const sort = searchParams.get("sort") || "relevance";
+  const minPriceParam = searchParams.get("min_price") || "";
+  const maxPriceParam = searchParams.get("max_price") || "";
+
+  const [searchQuery, setSearchQuery] = useState(q);
+  const [page, setPage] = useState(0);
+  const [products, setProducts] = useState([]);
+  const [meta, setMeta] = useState(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(null);
+  const [cartCount, setCartCount] = useState(0);
+  const [wishedIds, setWishedIds] = useState(
+    () => new Set((getWishlist() || []).map(String))
+  );
+  const [minDraft, setMinDraft] = useState(minPriceParam);
+  const [maxDraft, setMaxDraft] = useState(maxPriceParam);
+  const abortRef = useRef(null);
+
+  /* keep the input in sync when the URL q changes */
+  useEffect(() => {
+    setSearchQuery(q);
+  }, [q]);
+
+  /* new query / sort / price → back to page 1 */
+  useEffect(() => {
+    setPage(0);
+  }, [q, sort, minPriceParam, maxPriceParam]);
+
+  useEffect(() => {
+    setMinDraft(minPriceParam);
+    setMaxDraft(maxPriceParam);
+  }, [minPriceParam, maxPriceParam]);
+
+  /* ── header cart count (server when logged in, guest mm_cart otherwise) ── */
+  const refreshCart = useCallback(async () => {
+    const token = getAuthToken();
+    const headers = { "Content-Type": "application/json" };
+    if (token) headers.Authorization = `Bearer ${token}`;
+    try {
+      const res = await fetch(`${API}/cart`, {
+        headers,
+        credentials: "include",
+      });
+      if (!res.ok) {
+        setCartCount(readGuestCount());
+        return;
+      }
+      const data = await res.json();
+      const items = data?.items ?? data?.data?.items ?? data?.cart ?? [];
+      setCartCount(
+        Array.isArray(items)
+          ? items.reduce(
+              (s, i) => s + (Number(i.qty) || Number(i.quantity) || 1),
+              0
+            )
+          : 0
+      );
+    } catch {
+      setCartCount(readGuestCount());
+    }
+  }, []);
+
+  useEffect(() => {
+    refreshCart();
+    const onCart = () => {
+      if (getAuthToken()) refreshCart();
+      else setCartCount(readGuestCount());
+    };
+    window.addEventListener("cart-updated", onCart);
+    return () => window.removeEventListener("cart-updated", onCart);
+  }, [refreshCart]);
+
+  /* ── combined fetch: BOTH marketplaces, one woven list ─────── */
+  const fetchResults = useCallback(async () => {
+    if (!q || q.length < 2) {
+      setProducts([]);
+      setMeta(null);
+      setError(null);
+      return;
+    }
+    abortRef.current?.abort();
+    abortRef.current = new AbortController();
+    const signal = abortRef.current.signal;
+    setLoading(true);
+    setError(null);
+
+    const pub = new URLSearchParams({
+      q,
+      page: String(page),
+      limit: String(PAGE_SIZE),
+    });
+    if (sort && sort !== "relevance") pub.set("sort", sort);
+    if (minPriceParam) pub.set("min_price", minPriceParam);
+    if (maxPriceParam) pub.set("max_price", maxPriceParam);
+
+    const mkt = new URLSearchParams({
+      search: q,
+      page: String(page + 1), // market paging is 1-based
+      limit: String(PAGE_SIZE),
+      sort: sort || "relevance",
+    });
+    if (minPriceParam) mkt.set("minPrice", minPriceParam);
+    if (maxPriceParam) mkt.set("maxPrice", maxPriceParam);
+
+    try {
+      const [pubRes, mktRes] = await Promise.all([
+        fetch(`${API}/search?${pub}`, { signal }).then(async (r) => {
+          if (!r.ok) {
+            const body = await r.json().catch(() => ({}));
+            throw new Error(body.message || `HTTP ${r.status}`);
+          }
+          return r.json();
+        }),
+        fetch(`${API}/products?${mkt}`, { signal })
+          .then((r) => (r.ok ? r.json() : null))
+          .catch((e) => {
+            if (e.name === "AbortError") throw e;
+            return null; // market side degrades to public-only
+          }),
+      ]);
+
+      const pubList = Array.isArray(pubRes.products) ? pubRes.products : [];
+      const mktList = Array.isArray(mktRes?.data?.products)
+        ? mktRes.data.products
+        : [];
+      const marketNorm = mktList.map(normalizeMarketRow).filter(Boolean);
+
+      // Round-robin weave: public relevance first, market results interleaved.
+      const merged = [];
+      const pairs = Math.max(pubList.length, marketNorm.length);
+      for (let i = 0; i < pairs; i++) {
+        if (i < pubList.length) merged.push(pubList[i]);
+        if (i < marketNorm.length) merged.push(marketNorm[i]);
+      }
+
+      const pag = mktRes?.data?.pagination || {};
+      const pubTotal =
+        typeof pubRes.meta?.total === "number"
+          ? pubRes.meta.total
+          : pubList.length;
+      const mktTotal =
+        typeof pag.total === "number" ? pag.total : marketNorm.length;
+
+      setProducts(merged);
+      setMeta({
+        total: pubTotal + mktTotal,
+        has_more:
+          pubRes.meta?.has_more === true || pag.hasMore === true,
+      });
+      window.scrollTo({ top: 0, behavior: "smooth" });
+    } catch (err) {
+      if (err.name !== "AbortError") {
+        setError(err.message);
+        setProducts([]);
+        setMeta(null);
+      }
+    } finally {
+      setLoading(false);
+    }
+  }, [q, page, sort, minPriceParam, maxPriceParam]);
+
+  useEffect(() => {
+    fetchResults();
+    return () => abortRef.current?.abort();
+  }, [fetchResults]);
+
+  /* ── interactions ─────────────────────────────────────────── */
+  const handleHeaderSearch = (e) => {
+    e.preventDefault();
+    const t = searchQuery.trim();
+    if (t) navigate(`${ROUTES.search}?q=${encodeURIComponent(t)}`);
+  };
+
+  const changeSort = (e) => {
+    const next = new URLSearchParams(searchParams);
+    const v = e.target.value;
+    if (v && v !== "relevance") next.set("sort", v);
+    else next.delete("sort");
+    setSearchParams(next);
+  };
+
+  const applyPrices = (e) => {
+    e.preventDefault();
+    const next = new URLSearchParams(searchParams);
+    const mn = minDraft.trim();
+    const mx = maxDraft.trim();
+    if (mn) next.set("min_price", mn);
+    else next.delete("min_price");
+    if (mx) next.set("max_price", mx);
+    else next.delete("max_price");
+    setSearchParams(next);
+  };
+
+  const clearFilters = () => {
+    const next = new URLSearchParams(searchParams);
+    next.delete("min_price");
+    next.delete("max_price");
+    next.delete("sort");
+    setSearchParams(next);
+  };
+
+  const toggleWish = useCallback((product) => {
+    const added = !!toggleWishlistStorage(product?.id);
+    const key = String(product?.id);
+    setWishedIds((prev) => {
+      const next = new Set(prev);
+      if (added) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
+
+  const turnPage = (delta) => {
+    setPage((p) => Math.max(0, p + delta));
+  };
+
+  const goBack = () => {
+    if (window.history.length > 1) navigate(-1);
+    else navigate(ROUTES.home);
+  };
+
+  const hasFilters =
+    !!minPriceParam || !!maxPriceParam || sort !== "relevance";
+
+  return (
+    <div className="lm-test">
+      {/* ──────── HEADER ──────── */}
+      <header className="lm-header">
+        <div className="lm-container lm-header-inner">
+          <button
+            className="ld-back"
+            onClick={goBack}
+            aria-label="Go back"
+          >
+            <ArrowLeft size={20} strokeWidth={2.3} />
+          </button>
+
+          <a
+            className="lm-logo"
+            href={ROUTES.home}
+            onClick={(e) => {
+              e.preventDefault();
+              navigate(ROUTES.home);
+            }}
+            aria-label="Loemart home"
+          >
+            Loe<span>mart</span>
+          </a>
+
+          <form className="lm-search" role="search" onSubmit={handleHeaderSearch}>
+            <span className="lm-search-ic" aria-hidden="true">
+              <SearchIcon size={16} strokeWidth={2.5} />
+            </span>
+            <input
+              type="search"
+              placeholder="Search products, sellers, categories…"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              aria-label="Search Loemart"
+            />
+            <button type="submit">Search</button>
+          </form>
+
+          <div className="lm-header-actions">
+            <button
+              className="lm-hdr-btn"
+              onClick={() =>
+                navigate(isLoggedIn() ? ROUTES.account : ROUTES.login)
+              }
+              aria-label={isLoggedIn() ? "Profile" : "Login or register"}
+            >
+              <User size={18} strokeWidth={2.2} aria-hidden="true" />
+              <span>{isLoggedIn() ? "Profile" : "Login or Register"}</span>
+            </button>
+            <button
+              className="lm-hdr-btn lm-cart-btn-wrap"
+              onClick={() => navigate(ROUTES.cart)}
+              aria-label={`Cart, ${cartCount} items`}
+            >
+              <ShoppingBag size={18} strokeWidth={2.2} aria-hidden="true" />
+              <span>Cart</span>
+              {cartCount > 0 && (
+                <span className="lm-cart-count">{cartCount}</span>
+              )}
+            </button>
+          </div>
+        </div>
+      </header>
+
+      {/* ──────── MAIN ──────── */}
+      <main className="lsp-main">
+        <h1 className="lsp-h1">
+          Search <span>both marketplaces</span>
+        </h1>
+        <p className="lsp-sub">
+          The public marketplace and Loemart Market, together in one result
+          list.
+        </p>
+
+        <form className="lsp-search" onSubmit={handleHeaderSearch}>
+          <span className="lsp-search-ic" aria-hidden="true">
+            <SearchIcon size={18} strokeWidth={2.5} />
+          </span>
+          <input
+            type="search"
+            placeholder="Search both marketplaces…"
+            value={searchQuery}
+            onChange={(e) => setSearchQuery(e.target.value)}
+            aria-label="Search both marketplaces"
+          />
+          <button type="submit">Search</button>
+        </form>
+
+        <div className="lsp-bar">
+          <span className="lsp-count">
+            {loading
+              ? "Searching…"
+              : meta
+              ? `${meta.total.toLocaleString()} result${
+                  meta.total === 1 ? "" : "s"
+                }${q ? ` for “${q}”` : ""}`
+              : ""}
+          </span>
+          <div className="lsp-filters">
+            <label>
+              Sort
+              <select value={sort} onChange={changeSort}>
+                {SORTS.map((o) => (
+                  <option key={o.value} value={o.value}>
+                    {o.label}
+                  </option>
+                ))}
+              </select>
+            </label>
+            <form className="lsp-price" onSubmit={applyPrices}>
+              <input
+                type="number"
+                min="0"
+                placeholder="Min ₦"
+                value={minDraft}
+                onChange={(e) => setMinDraft(e.target.value)}
+                aria-label="Minimum price"
+              />
+              <span>–</span>
+              <input
+                type="number"
+                min="0"
+                placeholder="Max ₦"
+                value={maxDraft}
+                onChange={(e) => setMaxDraft(e.target.value)}
+                aria-label="Maximum price"
+              />
+              <button type="submit">Apply</button>
+            </form>
+            {hasFilters && (
+              <button
+                type="button"
+                className="lsp-clear"
+                onClick={clearFilters}
+              >
+                Clear
+              </button>
+            )}
+          </div>
+        </div>
+
+        {loading && (
+          <div className="lsp-state" role="status">
+            Searching both marketplaces…
+          </div>
+        )}
+
+        {!loading && error && (
+          <div className="lsp-state lsp-state--error" role="alert">
+            <p>{error}</p>
+            <button type="button" onClick={fetchResults}>
+              Retry
+            </button>
+          </div>
+        )}
+
+        {!loading && !error && !q && (
+          <div className="lsp-state">
+            Type at least 2 characters to search the public marketplace and
+            Loemart Market together.
+          </div>
+        )}
+
+        {!loading && !error && q && meta && meta.total === 0 && (
+          <div className="lsp-state">No results for “{q}”.</div>
+        )}
+
+        {!loading && !error && products.length > 0 && (
+          <>
+            <div className="lsp-grid">
+              {products.map((p) => (
+                <SearchMasonryCard
+                  key={`${p._market ? "m" : "p"}:${p.id}`}
+                  product={p}
+                  isWished={wishedIds.has(String(p.id))}
+                  onWishlist={toggleWish}
+                  onCartUpdate={refreshCart}
+                />
+              ))}
+            </div>
+
+            <nav className="lsp-pagination" aria-label="Pagination">
+              <button
+                type="button"
+                onClick={() => turnPage(-1)}
+                disabled={page === 0}
+              >
+                <ChevronLeft size={16} aria-hidden="true" /> Previous
+              </button>
+              <span>Page {page + 1}</span>
+              <button
+                type="button"
+                onClick={() => turnPage(1)}
+                disabled={!meta?.has_more}
+              >
+                Next <ChevronRight size={16} aria-hidden="true" />
+              </button>
+            </nav>
+          </>
+        )}
+      </main>
+
+      <Footer />
+    </div>
+  );
+}

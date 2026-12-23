@@ -149,6 +149,7 @@ import MenuPage from "./pages/MenuPage";
 import HomePage from "./loemart/HomePage";
 import Testpage from "./loemart/Testpage";
 import LoemartSearchPage from "./loemart/mobile/SearchPage";
+import CombinedSearchPage from "./loemart/SearchPage";
 
 /* ============================================================
    PAGES — LEGAL
@@ -1910,6 +1911,13 @@ function AppInner() {
         <Route
           path="/featured/"
           element={<LoemartFeaturedPage />}
+        />
+
+        {/* COMBINED MARKETPLACE SEARCH (public + Loemart Market) */}
+
+        <Route
+          path="/0/search"
+          element={<CombinedSearchPage />}
         />
 
         {/* BUYER AUTHENTICATION */}
