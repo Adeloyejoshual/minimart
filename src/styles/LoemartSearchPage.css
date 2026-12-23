@@ -163,6 +163,14 @@
   white-space: nowrap;
 }
 
+.lsp-history__empty {
+  margin: 0;
+  padding: 14px 10px 16px;
+  font-size: 13.5px;
+  color: #9a9aa3;
+  text-align: center;
+}
+
 /* ── Results bar ────────────────────────────────────────────── */
 .lsp-bar {
   display: flex;
