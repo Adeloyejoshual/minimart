@@ -64,6 +64,7 @@ import conversationsRouter from "./routes/conversations.js";
 
 /* ── Platform ── */
 import searchRouter        from "./routes/search.js";
+import searchHistoryRouter from "./routes/searchHistory.js";
 import homepageRouter      from "./routes/homepage.js";
 import notificationsRouter from "./routes/notifications.js";
 import walletRouter        from "./routes/wallets.js";
@@ -329,6 +330,7 @@ const routes = [
   ["/api/edit-profile",         editProfileRouter],
   ["/api/messages",             messagesRouter],
   ["/api/conversations",        conversationsRouter],
+  ["/api/search/history",       searchHistoryRouter],
   ["/api/search",               searchRouter],
   ["/api/homepage",             homepageRouter],
   ["/api/notifications",        notificationsRouter],
