@@ -92,6 +92,9 @@ const normalizeMarketRow = (raw) => {
     price,
     original_price: orig,
     attributes: { ...(raw.attributes || {}), original_price: orig },
+    location_city: raw.location_city ?? raw.city ?? raw.location?.city ?? null,
+    location_state:
+      raw.location_state ?? raw.state ?? raw.location?.state ?? null,
     images:
       Array.isArray(raw.images) && raw.images.length
         ? raw.images
