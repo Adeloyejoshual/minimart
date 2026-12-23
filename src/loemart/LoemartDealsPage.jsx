@@ -63,9 +63,9 @@ const PAGE_SIZE = 40;
 
 const ROUTES = {
   home: "/loemart",
-  cart: "/cart",
-  login: "/login",
-  account: "/account",
+  cart: "/shop/cart",
+  login: "/auth",
+  account: "/profile",
   search: "/search",
   market: "/trending",
 };

@@ -28,7 +28,7 @@ export default function MenuPage() {
           📂 Categories
         </div>
 
-        <div className="menu-item" onClick={() => navigate("/cart")}>
+        <div className="menu-item" onClick={() => navigate("/shop/cart")}>
           🛒 Cart
         </div>
 
