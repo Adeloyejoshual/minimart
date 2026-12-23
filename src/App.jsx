@@ -169,6 +169,7 @@ import NearbyPage from "./pages/Homepage/NearbyPage";
 import NearbyPageDesktop from "./desktop/NearbyPageDesktop";
 import DealsPage from "./pages/Homepage/DealsPage";
 import LoemartDealsPage from "./loemart/LoemartDealsPage";
+import LoemartFeaturedPage from "./loemart/LoemartFeaturedPage";
 
 /* ============================================================
    PAGES — BUYER AUTHENTICATION
@@ -1896,6 +1897,19 @@ function AppInner() {
         <Route
           path="/flash-sales/"
           element={<LoemartDealsPage />}
+        />
+
+        {/* Standalone featured page (destination of the homepage
+            "Featured on Loemart Market" section's See all) —
+            trailing-slash variant kept so loemart.com/featured/
+            resolves too. */}
+        <Route
+          path="/featured"
+          element={<LoemartFeaturedPage />}
+        />
+        <Route
+          path="/featured/"
+          element={<LoemartFeaturedPage />}
         />
 
         {/* BUYER AUTHENTICATION */}
