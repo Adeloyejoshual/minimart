@@ -12,7 +12,8 @@
  * a server-side maxPrice=50000 so "Under ₦50,000" stays true.
  * Falls back to fetchProductsPage (the helpers' market endpoint
  * chain) if that call fails, so the page never dead-ends. Cards
- * render with the shared MasonryCard (src/components).
+ * render with the loemart mobile MasonryCard (cart stepper, SVG
+ * ratings, rotating promo badges); the default view is mixed.
  */
 
 import { useState, useEffect, useCallback, useMemo, useRef } from "react";
@@ -38,11 +39,17 @@ import {
 import {
   API,
   fetchProductsPage,
-  getProductPath,
+  mixProducts,
+  getWishlist,
+  toggleWishlistStorage,
 } from "./mobile/mobileHelpers";
 
-/* ── Shared product card (+ image resolution) ────────────────── */
-import MasonryCard, { getImageUrl } from "../components/MasonryCard";
+/* ── loemart product card (cart stepper, SVG ratings, rotating
+     promo badges) — the same card the mobile homepage uses ───── */
+import MasonryCard from "./mobile/MasonryCard";
+
+/* ── Image resolution helper (shared with MasonryCard) ───────── */
+import { getImageUrl } from "../components/MasonryCard";
 
 /* ── Styles: design system first, page-specific second ───────── */
 import "../styles/Testpage.css";
@@ -156,6 +163,14 @@ function normalizeDeal(raw) {
     Number(raw.engagement_score || 0) ||
     Number(raw.view_count || 0) + Number(raw.save_count || 0);
 
+  const locLabel =
+    typeof raw.location === "string" && raw.location
+      ? raw.location
+      : [raw.location_city ?? raw.location?.city,
+          raw.location_state ?? raw.location?.state]
+          .filter(Boolean)
+          .join(", ");
+
   return {
     ...raw,
     id,
@@ -163,8 +178,11 @@ function normalizeDeal(raw) {
     price,
     slug: raw.slug ?? raw.product_slug ?? String(id),
     image: getImageUrl(raw),
-    // List price → MasonryCard's discount pill + strikethrough.
+    // List price — top-level (mobile card) + attributes (shared card).
+    original_price: listPrice,
     attributes: { ...(raw.attributes || {}), original_price: listPrice },
+    // Location label for the card's 📍 line.
+    location: locLabel,
     // Location → MasonryCard's formatCity().
     location_city: raw.location_city ?? raw.location?.city ?? "",
     location_state: raw.location_state ?? raw.location?.state ?? "",
@@ -248,6 +266,26 @@ export default function LoemartDealsPage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [showScrollTop, setShowScrollTop] = useState(false);
 
+  /* ── wishlist (localStorage-backed, like the DealCard before) ─ */
+  const [wishedIds, setWishedIds] = useState(() => {
+    try {
+      return new Set(getWishlist().map(String));
+    } catch {
+      return new Set();
+    }
+  });
+
+  const handleWishlist = useCallback((product) => {
+    const key = String(product?.id ?? "");
+    const added = !!toggleWishlistStorage(product?.id);
+    setWishedIds((prev) => {
+      const next = new Set(prev);
+      if (added) next.add(key);
+      else next.delete(key);
+      return next;
+    });
+  }, []);
+
   const itemsRef = useRef([]);
   const feedModeRef = useRef(null); // "market" | "market-alt" — locked after first success
 
@@ -294,12 +332,16 @@ export default function LoemartDealsPage() {
     return { raw, hasMore: Boolean(fb?.hasMore), mode: "market-alt" };
   }, []);
 
-  /* ── apply a page of results ────────────────────────────── */
-  const applyPage = useCallback((raw, dataHasMore, append) => {
+  /* ── apply a page of results (default view is mixed) ─────── */
+  const applyPage = useCallback((raw, dataHasMore, append, sortVal = "newest") => {
     const normalized = raw.map(normalizeDeal).filter(Boolean);
+    // Mix the default "newest" view like the homepage rails;
+    // explicit price/popular sorts keep the server's order.
+    const ordered =
+      sortVal === "newest" ? mixProducts(normalized) : normalized;
     const merged = append
-      ? dedupeById([...itemsRef.current, ...normalized])
-      : dedupeById(normalized);
+      ? dedupeById([...itemsRef.current, ...ordered])
+      : dedupeById(ordered);
     itemsRef.current = merged;
     setItems(merged);
     setHasMore(
@@ -322,7 +364,7 @@ export default function LoemartDealsPage() {
       try {
         const { raw, hasMore: more, mode } = await fetchMarketPage(1, sortVal);
         setSource(mode);
-        applyPage(raw, more, false);
+        applyPage(raw, more, false, sortVal);
       } catch (err) {
         console.error("[LoemartDealsPage] load failed:", err);
         setError("Could not load deals. Please try again.");
@@ -340,7 +382,7 @@ export default function LoemartDealsPage() {
     try {
       const next = page + 1;
       const { raw, hasMore: more } = await fetchMarketPage(next, sort);
-      applyPage(raw, more, true);
+      applyPage(raw, more, true, sort);
       setPage(next);
     } catch (err) {
       console.error("[LoemartDealsPage] loadMore:", err);
@@ -381,15 +423,6 @@ export default function LoemartDealsPage() {
       out.sort((a, b) => b.engagement + b.reviews - (a.engagement + a.reviews));
     return out;
   }, [items, sort]);
-
-  /* ── navigation ─────────────────────────────────────────── */
-  const openProduct = useCallback(
-    (product) => {
-      // Market products open on the market detail page (/shop/:slug).
-      navigate(getProductPath(product));
-    },
-    [navigate]
-  );
 
   const handleSearch = (e) => {
     e.preventDefault();
@@ -550,7 +583,8 @@ export default function LoemartDealsPage() {
                   <MasonryCard
                     key={String(p.id)}
                     product={p}
-                    onClick={openProduct}
+                    isWished={wishedIds.has(String(p.id))}
+                    onWishlist={() => handleWishlist(p)}
                   />
                 ))}
               </div>
