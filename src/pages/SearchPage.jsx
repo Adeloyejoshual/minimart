@@ -700,6 +700,62 @@ function ScrollToTop() {
 /* ═══════════════════════════════════════════════════════════════
    MAIN — SearchPage
    ═══════════════════════════════════════════════════════════════ */
+/* ═══════════════════════════════════════════════════════════════════
+   CATEGORY BROWSE MODE  (/search?category=slug with no q)
+   Category clicks land here with a pretty slug (e.g. "phones").
+   The market catalog's filter is a case-insensitive exact match, so
+   the slug is resolved back to the real category name via
+   /api/products/categories (substring-tolerant), with a partial
+   ILIKE match as fallback.
+   ═══════════════════════════════════════════════════════════════════ */
+const normCat = (s) =>
+  String(s || "").toLowerCase().replace(/[^a-z0-9]+/g, " ").trim();
+
+const matchCategory = (names, param) => {
+  const p = normCat(param);
+  if (!p) return null;
+  for (const n of names || []) {
+    const nn = normCat(n);
+    if (
+      nn === p ||
+      nn.startsWith(`${p} `) ||
+      nn.includes(` ${p} `) ||
+      p.startsWith(`${nn} `) ||
+      p.includes(` ${nn} `)
+    ) {
+      return n;
+    }
+  }
+  return null;
+};
+
+/* Market row → the shape SearchPage's shared MasonryCard + preview read */
+const normalizeMarketRow = (raw) => {
+  if (!raw || typeof raw !== "object") return null;
+  const id = raw.id ?? raw.product_id ?? raw._id ?? raw.uuid;
+  if (id == null) return null;
+  const price = Number(raw.price ?? 0);
+  const orig = Number(
+    raw.original_price ?? raw.attributes?.original_price ?? 0
+  );
+  return {
+    ...raw,
+    _market: true,
+    id,
+    title: raw.title ?? raw.name ?? "Untitled Product",
+    price,
+    original_price: orig,
+    attributes: { ...(raw.attributes || {}), original_price: orig },
+    images:
+      Array.isArray(raw.images) && raw.images.length
+        ? raw.images
+        : raw.image || raw.main_image || raw.thumbnail_url
+        ? [{ url: raw.image ?? raw.main_image ?? raw.thumbnail_url }]
+        : [],
+    slug: raw.slug ?? String(id),
+  };
+};
+
 export default function SearchPage({ user }) {
   const [searchParams, setSearchParams] = useSearchParams();
   const navigate = useNavigate();
@@ -731,6 +787,21 @@ export default function SearchPage({ user }) {
     sort, category_id, min_price, max_price, condition, state, city,
   });
 
+  /* Category browse mode: ?category=slug present and no text query
+     (a q= search always wins — our category links never set both). */
+  const categoryParam = searchParams.get("category") || "";
+  const categoryMode = !!categoryParam && !query.trim();
+  const [catNames, setCatNames] = useState(null); // for the label/chips
+  const catNamesRef = useRef(null); // fetch-side cache (no refetch loop)
+
+  const categoryLabel = useMemo(() => {
+    if (!categoryParam) return "";
+    return (
+      matchCategory(catNames, categoryParam) ||
+      categoryParam.replace(/-/g, " ")
+    );
+  }, [categoryParam, catNames]);
+
   const filterOpenRef = useRef(false);
 
   useEffect(() => {
@@ -742,6 +813,74 @@ export default function SearchPage({ user }) {
   const abortRef = useRef(null);
 
   const fetchResults = useCallback(async () => {
+    /* ── Category browse mode (/search?category=slug, no q) ──
+       Served from the SAME market catalog /m/search used
+       (/api/products?category=…). Sort + price URL filters map
+       across; the public text search below is untouched. ── */
+    if (categoryMode) {
+      abortRef.current?.abort();
+      abortRef.current = new AbortController();
+      const signal = abortRef.current.signal;
+      setLoading(true);
+      setError(null);
+      try {
+        // 1) Resolve slug → real category name (once per session).
+        if (catNamesRef.current == null) {
+          try {
+            const cr = await fetch(`${API}/products/categories`, { signal });
+            const cj = await cr.json();
+            const arr = Array.isArray(cj?.data) ? cj.data : [];
+            catNamesRef.current = arr
+              .map((x) =>
+                typeof x === "string" ? x : x?.name || x?.category || ""
+              )
+              .filter(Boolean);
+            setCatNames(catNamesRef.current);
+          } catch (e) {
+            if (e.name === "AbortError") throw e;
+            catNamesRef.current = [];
+            setCatNames([]);
+          }
+        }
+
+        const names = catNamesRef.current;
+        const hit = matchCategory(names, categoryParam);
+        const cat = hit || `%${normCat(categoryParam)}%`;
+
+        // 2) Market products for that category.
+        const params = new URLSearchParams({
+          page: String(page + 1),
+          limit: String(PAGE_SIZE),
+          category: cat,
+        });
+        if (sort && sort !== "relevance") params.set("sort", sort);
+        if (min_price) params.set("minPrice", min_price);
+        if (max_price) params.set("maxPrice", max_price);
+
+        const res = await fetch(`${API}/products?${params}`, { signal });
+        if (!res.ok) throw new Error(`HTTP ${res.status}`);
+        const json = await res.json();
+        const rows = Array.isArray(json?.data?.products)
+          ? json.data.products
+          : [];
+        const pag = json?.data?.pagination || {};
+        setProducts(rows.map(normalizeMarketRow).filter(Boolean));
+        setMeta({
+          total: typeof pag.total === "number" ? pag.total : rows.length,
+          has_more: pag.hasMore === true,
+        });
+        window.scrollTo({ top: 0, behavior: "smooth" });
+      } catch (err) {
+        if (err.name !== "AbortError") {
+          setError(err.message);
+          setProducts([]);
+        }
+      } finally {
+        setLoading(false);
+      }
+      return;
+    }
+
     if (!query || query.length < 2) {
       setProducts([]);
       setMeta(null);
@@ -793,7 +932,8 @@ export default function SearchPage({ user }) {
     } finally {
       setLoading(false);
     }
-  }, [query, page, sort, category_id, min_price, max_price, condition, state, city]);
+  }, [categoryMode, categoryParam, query, page, sort, category_id,
+      min_price, max_price, condition, state, city]);
 
   useEffect(() => {
     fetchResults();
@@ -863,12 +1003,20 @@ export default function SearchPage({ user }) {
   );
 
   const handleProductClick = useCallback(
-    (p) => navigate(`/product/${p.id}`),
+    (p) =>
+      // Category-browse rows come from the market catalog → /shop/:slug
+      p?._market
+        ? navigate(p.slug ? `/shop/${p.slug}` : `/shop/${p.id}`)
+        : navigate(`/product/${p.id}`),
     [navigate]
   );
 
   const activeChips = useMemo(() => {
     const chips = [];
+    if (categoryParam) {
+      chips.push({ key: "category", label: categoryLabel || categoryParam,
+        remove: () => removeFilter("category") });
+    }
     const SORT_LABELS = {
       newest: "Newest",
       price_asc: "Price ↑",
@@ -904,7 +1052,7 @@ export default function SearchPage({ user }) {
     }
     return chips;
   }, [sort, condition, state, city, min_price, max_price,
-      category_id, aggregations, removeFilter]);
+      category_id, categoryParam, categoryLabel, aggregations, removeFilter]);
 
   const totalPages = meta?.total ? Math.ceil(meta.total / PAGE_SIZE) : null;
 
@@ -933,13 +1081,24 @@ export default function SearchPage({ user }) {
                 <span className="sp__crumb-query">"{query}"</span>
               </>
             )}
+            {categoryMode && (
+              <>
+                <span className="sp__crumb-sep" aria-hidden="true">
+                  <SvgChevronRight size={10} />
+                </span>
+                <span className="sp__crumb-query">{categoryLabel}</span>
+              </>
+            )}
           </nav>
 
           <div className="sp__title-row">
             <h1 className="sp__title">
               {loading ? (
                 <>
-                  Searching <span className="sp__title-q">"{query}"</span>
+                  {categoryMode ? "Browsing" : "Searching"}{" "}
+                  <span className="sp__title-q">
+                    "{categoryMode ? categoryLabel : query}"
+                  </span>
                   <span className="sp__dots">
                     <span>.</span><span>.</span><span>.</span>
                   </span>
@@ -949,11 +1108,19 @@ export default function SearchPage({ user }) {
                   <span className="sp__title-count">
                     {meta.total.toLocaleString()}
                   </span>{" "}
-                  result{meta.total !== 1 ? "s" : ""} for{" "}
-                  <span className="sp__title-q">"{query}"</span>
+                  result{meta.total !== 1 ? "s" : ""}{" "}
+                  {categoryMode ? "in" : "for"}{" "}
+                  <span className="sp__title-q">
+                    "{categoryMode ? categoryLabel : query}"
+                  </span>
                 </>
-              ) : query ? (
-                <>No results for <span className="sp__title-q">"{query}"</span></>
+              ) : query || categoryMode ? (
+                <>
+                  No results {categoryMode ? "in" : "for"}{" "}
+                  <span className="sp__title-q">
+                    "{categoryMode ? categoryLabel : query}"
+                  </span>
+                </>
               ) : (
                 "Search"
               )}
@@ -1012,7 +1179,7 @@ export default function SearchPage({ user }) {
           aria-busy={loading}
           aria-label="Search results"
         >
-          {!query && !loading && (
+          {!query && !categoryMode && !loading && (
             <div className="sp__placeholder">
               <SvgSearch size={44} />
               <h2>Start searching</h2>
@@ -1110,8 +1277,11 @@ export default function SearchPage({ user }) {
             </>
           )}
 
-          {!loading && !error && query && products.length === 0 && (
-            <EmptyState query={query} onReset={handleReset} />
+          {!loading && !error && (query || categoryMode) && products.length === 0 && (
+            <EmptyState
+              query={categoryMode ? categoryLabel : query}
+              onReset={handleReset}
+            />
           )}
         </main>
 
