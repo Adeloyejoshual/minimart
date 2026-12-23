@@ -1,0 +1,65 @@
+/* ════════════════════════════════════════════════════════════
+   styles/LoemartCategoryPage.css
+   Explore Categories — /0/category?category=slug
+   Chip row only: header / bar / grid / card styles come from
+   Testpage.css + LoemartSearchPage.css (imported by the page).
+════════════════════════════════════════════════════════════ */
+
+.lcp-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 10px;
+  margin: 18px 0 0;
+}
+
+.lcp-chip {
+  display: inline-flex;
+  align-items: center;
+  gap: 8px;
+  border: 1.5px solid #e6e6ea;
+  background: #fff;
+  border-radius: 999px;
+  padding: 8px 14px;
+  font-size: 13.5px;
+  font-weight: 600;
+  font-family: inherit;
+  color: #26262c;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, color 0.15s,
+    box-shadow 0.15s;
+}
+
+.lcp-chip:hover {
+  border-color: rgba(209, 73, 0, 0.45);
+}
+
+.lcp-chip--active {
+  border-color: var(--o-btn, #d14900);
+  background: var(--o-soft, #fff3ee);
+  color: var(--o-ink, #c2410c);
+  box-shadow: 0 0 0 3px var(--orange-glow, rgba(255, 92, 0, 0.12));
+}
+
+.lcp-chip__ic {
+  display: flex;
+  align-items: center;
+  color: var(--o-btn, #d14900);
+}
+
+@media (max-width: 700px) {
+  .lcp-chips {
+    gap: 8px;
+    margin-top: 16px;
+  }
+
+  .lcp-chip {
+    font-size: 12.5px;
+    padding: 7px 11px;
+    gap: 6px;
+  }
+
+  .lcp-chip svg {
+    width: 15px;
+    height: 15px;
+  }
+}

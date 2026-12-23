@@ -150,6 +150,7 @@ import HomePage from "./loemart/HomePage";
 import Testpage from "./loemart/Testpage";
 import LoemartSearchPage from "./loemart/mobile/SearchPage";
 import CombinedSearchPage from "./loemart/SearchPage";
+import CategoryPage from "./loemart/CategoryPage";
 
 /* ============================================================
    PAGES — LEGAL
@@ -1918,6 +1919,11 @@ function AppInner() {
         <Route
           path="/0/search"
           element={<CombinedSearchPage />}
+        />
+
+        <Route
+          path="/0/category"
+          element={<CategoryPage />}
         />
 
         {/* BUYER AUTHENTICATION */}
