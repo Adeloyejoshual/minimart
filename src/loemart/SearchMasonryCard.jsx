@@ -206,15 +206,20 @@ function SearchMasonryCard({
           <span className="lsc__price">{formatPrice(price)}</span>
           {pct > 0 && <span className="lsc__old">{formatPrice(oldPrice)}</span>}
         </div>
-        <button
-          type="button"
-          className="lsc__cart"
-          onClick={handleAdd}
-          disabled={busy}
-        >
-          <ShoppingBag size={14} strokeWidth={2.4} aria-hidden="true" />
-          {busy ? "Adding…" : "Add to cart"}
-        </button>
+        {/* Marketplace (public) items are chat-based — buyers contact
+            the seller instead of checking out, so only Loemart Market
+            items get an add-to-cart button. */}
+        {isMarket && (
+          <button
+            type="button"
+            className="lsc__cart"
+            onClick={handleAdd}
+            disabled={busy}
+          >
+            <ShoppingBag size={14} strokeWidth={2.4} aria-hidden="true" />
+            {busy ? "Adding…" : "Add to cart"}
+          </button>
+        )}
       </div>
     </article>
   );
