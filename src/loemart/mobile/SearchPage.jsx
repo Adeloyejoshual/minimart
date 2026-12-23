@@ -85,6 +85,15 @@ function primaryImg(imagesInput, productFallback = null) {
   return primary.url || primary.image_url || primary.src || primary.path || "/placeholder.png";
 }
 
+/* Category click → canonical /search?category=<slug>
+   ("Phones" → phones, "Beauty & Personal Care" → beauty-personal-care) */
+const categorySlug = (s) =>
+  String(s || "")
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, "-")
+    .replace(/^-+|-+$/g, "");
+
 function getProductPath(item) {
   if (!item) return "/shop";
   const target = item.slug || item.id || item.product_id;
@@ -663,7 +672,7 @@ export default function SearchPage() {
                   <button
                     key={cat}
                     className="lm-chip"
-                    onClick={() => { setFilters((f) => ({ ...f, category: cat })); setQuery(cat); runSearch(cat); }}
+                    onClick={() => navigate(`/search?category=${categorySlug(cat)}`)}
                   >
                     {cat}
                   </button>

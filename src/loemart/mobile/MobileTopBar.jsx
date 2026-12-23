@@ -146,6 +146,14 @@ function getUserInitials(user) {
 /* ══════════════════════════════════════════════════════════
    COMPONENT
    ══════════════════════════════════════════════════════════ */
+/* Category click → canonical /search?category=<slug> ("Phones" → phones) */
+const categorySlug = (s) =>
+  String(s || '')
+    .toLowerCase()
+    .trim()
+    .replace(/[^a-z0-9]+/g, '-')
+    .replace(/^-+|-+$/g, '');
+
 const MobileTopBar = forwardRef(function MobileTopBar(
   {
     categories = [],
@@ -250,7 +258,7 @@ const MobileTopBar = forwardRef(function MobileTopBar(
     } else if (catName === 'All') {
       navigate('/m/search');
     } else {
-      navigate(`/m/search?category=${encodeURIComponent(catName)}`);
+      navigate(`/search?category=${categorySlug(catName)}`);
     }
   };
 
