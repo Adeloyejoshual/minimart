@@ -128,3 +128,50 @@
   background: #ffffff;
   box-shadow: 0 0 4px rgba(255, 96, 0, 0.6);
 }
+
+/* ── Premium polish (minimart-only hero) ─────────────────── */
+.mhb-slide {
+  height: 162px;
+  max-height: 172px;
+  border-radius: 18px;
+  box-shadow: 0 12px 30px rgba(255, 96, 0, 0.2), 0 4px 10px rgba(0, 0, 0, 0.12);
+}
+
+/* Radial brand sheen over the slide */
+.mhb-slide::after {
+  content: '';
+  position: absolute;
+  top: -30%;
+  right: -12%;
+  width: 60%;
+  height: 120%;
+  border-radius: 50%;
+  background: radial-gradient(circle, rgba(255, 255, 255, 0.28) 0%, rgba(255, 255, 255, 0) 70%);
+  pointer-events: none;
+  z-index: 1;
+}
+
+.mhb-title {
+  font-size: 1.3rem;
+}
+
+.mhb-badge {
+  border-color: rgba(255, 179, 138, 0.55);
+  background: rgba(255, 96, 0, 0.28);
+}
+
+.mhb-cta-btn {
+  background: linear-gradient(135deg, #ff7a1a, #ff6000);
+  color: #ffffff;
+  box-shadow: 0 6px 16px rgba(255, 96, 0, 0.4);
+  padding: 6px 14px;
+}
+
+.mhb-cta-btn:active {
+  transform: scale(0.96);
+}
+
+.mhb-dot.active {
+  background: #fff;
+  box-shadow: 0 0 8px rgba(255, 96, 0, 0.8);
+}

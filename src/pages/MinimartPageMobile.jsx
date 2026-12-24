@@ -9,6 +9,7 @@ import Footer from '../components/Footer';
 import BottomNav from '../components/BottomNav';
 import AuthLoader from '../components/AuthLoader';
 import MarketHamburgerMenu from '../components/market/MarketHamburgerMenu';
+import { ArrowRight, Shield, ShoppingBag, Truck, CheckCircle2 } from 'lucide-react';
 import {
   formatPrice,
   calcDiscountPct,
@@ -220,8 +221,9 @@ const sectionCardStyle = {
   margin: 12,
   padding: 14,
   background: '#fff',
-  borderRadius: 14,
-  boxShadow: '0 2px 8px rgba(0,0,0,0.04)',
+  borderRadius: 16,
+  boxShadow: '0 6px 24px rgba(17,17,17,0.07), 0 1px 3px rgba(17,17,17,0.04)',
+  border: '1px solid rgba(17,17,17,0.04)',
 };
 
 const sectionHeaderStyle = {
@@ -241,11 +243,13 @@ const hScrollStyle = {
 };
 
 const seeAllBtnStyle = {
-  background: 'none',
-  border: 'none',
+  background: '#fff4eb',
+  border: '1px solid rgba(255,96,0,0.18)',
   color: '#ff6000',
   fontWeight: 800,
-  fontSize: '0.8rem',
+  fontSize: '0.75rem',
+  padding: '5px 12px',
+  borderRadius: 999,
   cursor: 'pointer',
 };
 
@@ -340,6 +344,7 @@ function ProductRail({ title, items, onItemClick, onSeeAll, seeAllLabel = 'View 
                   onItemClick(item);
                 }
               }}
+              className="mm-rail-card"
               style={railCardStyle}
             >
               <div
@@ -737,10 +742,10 @@ export default function HomePageMobile({ user }) {
 
   return (
     <div
-      className="home-page-mobile-wrapper"
+      className="home-page-mobile-wrapper mm-mp"
       style={{
         minHeight: '100vh',
-        backgroundColor: '#f5f5f7',
+        background: 'linear-gradient(180deg, #fff1e6 0%, #f5f5f7 240px)',
         paddingTop: headerHeight,
         /* flush footer above the fixed BottomNav (52px item + 1px border),
            same formula as .lm-test--with-bn — was 80px, which left a
@@ -784,18 +789,22 @@ export default function HomePageMobile({ user }) {
         }
         headerExtra={
           <div
+            className="mm-flash-pill"
             style={{
               display: 'flex',
-              gap: 3,
-              background: '#111',
+              alignItems: 'center',
+              gap: 4,
+              background: 'linear-gradient(135deg, #2a2a2e, #0b0b0c)',
               color: '#fff',
-              padding: '3px 8px',
-              borderRadius: 6,
+              padding: '4px 9px',
+              borderRadius: 999,
               fontSize: '0.72rem',
               fontWeight: 800,
               fontVariantNumeric: 'tabular-nums',
+              boxShadow: '0 4px 12px rgba(0,0,0,0.18)',
             }}
           >
+            <span className="mm-flash-dot" aria-hidden="true" />
             <span>{timeLeft.hours}</span>:<span>{timeLeft.minutes}</span>:<span>{timeLeft.seconds}</span>
           </div>
         }
@@ -945,7 +954,7 @@ export default function HomePageMobile({ user }) {
               style={{
                 ...pagerBtnBase,
                 flex: 1,
-                background: hasMore ? '#ff6000' : '#ddd',
+                background: hasMore ? 'linear-gradient(135deg, #ff7a1a, #ff6000)' : '#ddd',
                 color: '#fff',
                 border: 'none',
                 boxShadow: hasMore ? '0 4px 16px rgba(255,96,0,0.3)' : 'none',
@@ -956,6 +965,35 @@ export default function HomePageMobile({ user }) {
             </button>
           </div>
         )}
+      </div>
+
+      {/* ─── SELLER CTA + TRUST STRIP (premium page ending) ─── */}
+      <section className="mm-cta">
+        <span className="mm-cta__badge">SELL ON LOEMART MARKET</span>
+        <h3>Selling something? Reach thousands of buyers across Lagos.</h3>
+        <p>List in minutes — get paid safely with escrow.</p>
+        <button type="button" className="mm-cta__btn" onClick={() => navigate('/minimart/add')}>
+          Start selling <ArrowRight size={16} />
+        </button>
+      </section>
+
+      <div className="mm-trust">
+        <div className="mm-trust__item">
+          <Shield size={16} />
+          <span>Escrow-protected payments</span>
+        </div>
+        <div className="mm-trust__item">
+          <ShoppingBag size={16} />
+          <span>One cart across the market</span>
+        </div>
+        <div className="mm-trust__item">
+          <Truck size={16} />
+          <span>Nationwide delivery</span>
+        </div>
+        <div className="mm-trust__item">
+          <CheckCircle2 size={16} />
+          <span>Verified sellers</span>
+        </div>
       </div>
 
       <Footer />
@@ -976,9 +1014,9 @@ export default function HomePageMobile({ user }) {
           height: 46,
           borderRadius: '50%',
           border: 'none',
-          background: '#fff',
-          color: '#ff6000',
-          boxShadow: '0 3px 12px rgba(0,0,0,0.15)',
+          background: 'linear-gradient(135deg, #ff7a1a, #ff6000)',
+          color: '#fff',
+          boxShadow: '0 10px 24px rgba(255,96,0,0.35)',
           cursor: 'pointer',
           display: 'flex',
           alignItems: 'center',
@@ -1006,6 +1044,10 @@ export default function HomePageMobile({ user }) {
       <style>{`
         @keyframes lm-auth-spin {
           to { transform: rotate(360deg); }
+        }
+        @keyframes mm-mp-pulse {
+          0%, 100% { transform: scale(1); opacity: 1; }
+          50% { transform: scale(1.7); opacity: 0.45; }
         }
       `}</style>
     </div>
