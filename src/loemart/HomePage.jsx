@@ -1,36 +1,11 @@
-/**
- * src/loemart/HomePage.jsx
- * Route: /loemart
- *
- * Responsive router — picks mobile or desktop layout
- * No changes to App.jsx
- */
+import useIsDesktop from "../hooks/useIsDesktop";
+import TestpageMobile from "./TestpageMobile";
+import TestpageDesktop from "./TestpageDesktop";
 
-import { useEffect, useState } from "react";
-import HomePageMobile  from "./HomePageMobile";
-import HomePageDesktop from "./HomePageDesktop";
-
-const DESKTOP_BREAKPOINT = 1024;
-
-function useIsDesktop() {
-  const [isDesktop, setIsDesktop] = useState(
-    () => typeof window !== "undefined" &&
-      window.matchMedia(`(min-width: ${DESKTOP_BREAKPOINT}px)`).matches
-  );
-
-  useEffect(() => {
-    const mq = window.matchMedia(`(min-width: ${DESKTOP_BREAKPOINT}px)`);
-    const handler = (e) => setIsDesktop(e.matches);
-    mq.addEventListener("change", handler);
-    return () => mq.removeEventListener("change", handler);
-  }, []);
-
-  return isDesktop;
-}
-
-export default function HomePage({ user }) {
+/* THE home page switcher (was Testpage.jsx): desktop (≥1024px) gets
+   its own professional layout; mobile keeps the shipped page.
+   Routed at /, /loemart and /loemart/testpage in App.jsx. */
+export default function Testpage() {
   const isDesktop = useIsDesktop();
-  return isDesktop
-    ? <HomePageDesktop user={user} />
-    : <HomePageMobile  user={user} />;
+  return isDesktop ? <TestpageDesktop /> : <TestpageMobile />;
 }
