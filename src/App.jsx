@@ -144,7 +144,7 @@ import MenuPage from "./pages/MenuPage";
    PAGES — LOEMART
 ============================================================ */
 
-import Testpage from "./loemart/Testpage";
+import HomePage from "./loemart/HomePage";
 import LoemartSearchPage from "./loemart/mobile/SearchPage";
 import CombinedSearchPage from "./loemart/SearchPage";
 import CategoryPage from "./loemart/CategoryPage";
@@ -1725,7 +1725,7 @@ function AppInner() {
 
         <Route
           path="/"
-          element={<Testpage />}
+          element={<HomePage />}
         />
 
         <Route
@@ -1811,12 +1811,12 @@ function AppInner() {
 
         <Route
           path="/loemart/testpage"
-          element={<Testpage />}
+          element={<HomePage />}
         />
 
         <Route
           path="/loemart"
-          element={<Testpage />}
+          element={<HomePage />}
         />
 
         <Route
