@@ -128,8 +128,6 @@ applyTheme(
    PAGES — PUBLIC
 ============================================================ */
 
-import Homepage from "./pages/Homepage";
-import HomepageDesktop from "./pages/HomepageDesktop";
 import SearchPage from "./pages/SearchPage";
 import ProductDetail from "./pages/ProductDetail";
 import ProductDetailDesktop from "./desktop/ProductDetailDesktop";
@@ -146,7 +144,6 @@ import MenuPage from "./pages/MenuPage";
    PAGES — LOEMART
 ============================================================ */
 
-import HomePage from "./loemart/HomePage";
 import Testpage from "./loemart/Testpage";
 import LoemartSearchPage from "./loemart/mobile/SearchPage";
 import CombinedSearchPage from "./loemart/SearchPage";
@@ -770,16 +767,6 @@ function SiteHeader({ user, onLogout }) {
 /* ============================================================
    RESPONSIVE ROUTES
 ============================================================ */
-
-function HomeRoute({ user }) {
-  const isDesktop = useIsDesktop();
-
-  return isDesktop ? (
-    <HomepageDesktop user={user} />
-  ) : (
-    <Homepage user={user} />
-  );
-}
 
 function ProductRoute({ user }) {
   const isDesktop = useIsDesktop();
@@ -1738,7 +1725,7 @@ function AppInner() {
 
         <Route
           path="/"
-          element={<HomeRoute user={user} />}
+          element={<Testpage />}
         />
 
         <Route
@@ -1829,7 +1816,7 @@ function AppInner() {
 
         <Route
           path="/loemart"
-          element={<HomePage user={user} />}
+          element={<Testpage />}
         />
 
         <Route
