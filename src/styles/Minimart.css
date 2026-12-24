@@ -537,3 +537,161 @@ body {
   font-weight: 600;
   padding: 24px 0 8px;
 }
+
+/* ═══════════════════════════════════════════════════════════════
+   PREMIUM MOBILE UPGRADE — scoped to the minimart page wrapper
+═══════════════════════════════════════════════════════════════ */
+
+/* Flash-sale countdown pill: live pulsing brand dot */
+.mm-flash-pill {
+  align-items: center;
+  gap: 4px;
+}
+
+.mm-flash-dot {
+  position: relative;
+  width: 6px;
+  height: 6px;
+  min-width: 6px;
+  border-radius: 50%;
+  background: #ff6000;
+  box-shadow: 0 0 6px rgba(255, 96, 0, 0.9);
+}
+
+.mm-flash-dot::after {
+  content: '';
+  position: absolute;
+  inset: -2px;
+  border-radius: 50%;
+  background: #ff6000;
+  animation: mm-mp-pulse 1.4s ease-in-out infinite;
+}
+
+/* Rail cards: tactile press feedback */
+.mm-rail-card {
+  transition: transform 0.18s cubic-bezier(0.25, 0.46, 0.45, 0.94),
+    box-shadow 0.18s ease;
+}
+
+.mm-rail-card:active {
+  transform: scale(0.96);
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+}
+
+/* Section cards: soft lift on press */
+.home-page-mobile-wrapper .mdp-psec {
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.home-page-mobile-wrapper .mdp-psec:active {
+  transform: scale(0.99);
+}
+
+/* Seller CTA band — premium gradient card */
+.mm-cta {
+  position: relative;
+  overflow: hidden;
+  margin: 18px 12px 6px;
+  padding: 22px 18px;
+  border-radius: 18px;
+  text-align: center;
+  color: #fff;
+  background: radial-gradient(120% 140% at 85% -10%, #ff8a3d 0%, rgba(255, 138, 61, 0) 55%),
+    linear-gradient(135deg, #ff7a1a 0%, #e64f00 100%);
+  box-shadow: 0 14px 34px rgba(255, 96, 0, 0.3);
+}
+
+.mm-cta::before {
+  content: '';
+  position: absolute;
+  top: -40px;
+  right: -30px;
+  width: 150px;
+  height: 150px;
+  border-radius: 50%;
+  background: rgba(255, 255, 255, 0.12);
+}
+
+.mm-cta__badge {
+  display: inline-block;
+  background: rgba(255, 255, 255, 0.2);
+  border: 1px solid rgba(255, 255, 255, 0.35);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  font-size: 0.62rem;
+  font-weight: 900;
+  letter-spacing: 0.6px;
+  padding: 3px 10px;
+  border-radius: 999px;
+  margin-bottom: 10px;
+}
+
+.mm-cta h3 {
+  position: relative;
+  font-size: 1.05rem;
+  font-weight: 900;
+  letter-spacing: -0.3px;
+  line-height: 1.3;
+  margin: 0 0 6px;
+}
+
+.mm-cta p {
+  position: relative;
+  font-size: 0.8rem;
+  font-weight: 600;
+  opacity: 0.92;
+  margin: 0;
+}
+
+.mm-cta__btn {
+  position: relative;
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  margin-top: 14px;
+  background: #fff;
+  color: #c2410c;
+  border: none;
+  padding: 11px 20px;
+  border-radius: 999px;
+  font-size: 0.85rem;
+  font-weight: 900;
+  box-shadow: 0 8px 20px rgba(0, 0, 0, 0.18);
+  transition: transform 0.15s ease;
+}
+
+.mm-cta__btn:active {
+  transform: scale(0.96);
+}
+
+/* Trust strip — 2×2 frosted tiles */
+.mm-trust {
+  display: grid;
+  grid-template-columns: 1fr 1fr;
+  gap: 8px;
+  margin: 10px 12px 4px;
+}
+
+.mm-trust__item {
+  display: flex;
+  align-items: center;
+  gap: 7px;
+  background: #fff;
+  border: 1px solid rgba(17, 17, 17, 0.05);
+  border-radius: 12px;
+  padding: 10px;
+  font-size: 0.7rem;
+  font-weight: 800;
+  color: #333;
+  box-shadow: 0 2px 8px rgba(0, 0, 0, 0.04);
+  transition: transform 0.15s ease;
+}
+
+.mm-trust__item:active {
+  transform: scale(0.97);
+}
+
+.mm-trust__item svg {
+  flex-shrink: 0;
+  color: #ff6000;
+}
