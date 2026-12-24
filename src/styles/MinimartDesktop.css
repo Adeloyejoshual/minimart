@@ -1,0 +1,144 @@
+/* ════════════════════════════════════════════════════════════
+   styles/MinimartDesktop.css
+   Minimart-specific pieces of the desktop market home
+   (MinimartPageDesktop.jsx). Chrome/sections/grids come from
+   LoemartDesktop.css (ld-*); cards from LoemartSearchPage.css.
+════════════════════════════════════════════════════════════ */
+
+/* section title with brand icon */
+.mm-d-title {
+  display: flex;
+  align-items: center;
+  gap: 10px;
+}
+
+.mm-d-title__ic {
+  width: 34px;
+  height: 34px;
+  border-radius: 10px;
+  display: grid;
+  place-items: center;
+  flex-shrink: 0;
+}
+
+.mm-d-title__ic--flash {
+  background: #fff0e6;
+  color: #ff6000;
+}
+
+.mm-d-title__ic--sponsor {
+  background: #fff7e0;
+  color: #d99400;
+}
+
+.mm-d-title__ic--trend {
+  background: #e9f7ef;
+  color: #16a34a;
+}
+
+.mm-d-title__ic--catalog {
+  background: var(--o-soft, #fff3ee);
+  color: var(--o-btn, #d14900);
+}
+
+/* black countdown pill (flash header) + hero countdown */
+.mm-d-countbox {
+  display: inline-flex;
+  align-items: center;
+  gap: 3px;
+  background: #111;
+  color: #fff;
+  padding: 6px 11px;
+  border-radius: 8px;
+  font-size: 13px;
+  font-weight: 800;
+  font-variant-numeric: tabular-nums;
+  letter-spacing: 0.03em;
+}
+
+.mm-d-countbox svg {
+  color: #ff8a45;
+  margin-right: 4px;
+}
+
+.mm-d-statcount {
+  font-variant-numeric: tabular-nums;
+  color: #ff8a45 !important;
+  letter-spacing: 0.04em;
+}
+
+/* catalog filter tabs */
+.mm-d-tabs {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 8px;
+  margin-bottom: 14px;
+}
+
+.mm-d-tab {
+  border: 1.5px solid var(--bd, #eae6e0);
+  background: #fff;
+  color: var(--ink-2, #5a5650);
+  border-radius: 999px;
+  padding: 8px 15px;
+  font-size: 13px;
+  font-weight: 700;
+  font-family: inherit;
+  cursor: pointer;
+  transition: border-color 0.15s, background 0.15s, color 0.15s;
+}
+
+.mm-d-tab:hover {
+  border-color: rgba(255, 96, 0, 0.45);
+  color: #ff6000;
+}
+
+.mm-d-tab.active {
+  background: #111;
+  border-color: #111;
+  color: #fff;
+}
+
+/* load-more + pager spacing */
+.mm-d-more {
+  display: flex;
+  justify-content: center;
+  margin-top: 24px;
+}
+
+.mm-d-more button {
+  border: 0;
+  background: #ff6000;
+  color: #fff;
+  font-family: inherit;
+  font-size: 14px;
+  font-weight: 800;
+  padding: 13px 30px;
+  border-radius: 999px;
+  cursor: pointer;
+  box-shadow: 0 8px 22px rgba(255, 96, 0, 0.28);
+  transition: background 0.15s, transform 0.15s;
+}
+
+.mm-d-more button:hover:not(:disabled) {
+  background: #e65500;
+  transform: translateY(-1px);
+}
+
+.mm-d-more button:disabled {
+  opacity: 0.6;
+  cursor: default;
+  box-shadow: none;
+}
+
+.mm-d-more span {
+  align-self: center;
+  font-size: 13.5px;
+  font-weight: 700;
+  color: var(--ink-2, #5a5650);
+}
+
+/* hero eyebrow tinted for minimart */
+.mm-d .ld-hero__eyebrow {
+  color: #ffb38a;
+}
