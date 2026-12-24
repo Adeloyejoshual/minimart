@@ -142,3 +142,137 @@
 .mm-d .ld-hero__eyebrow {
   color: #ffb38a;
 }
+
+/* ════════════════════════════════════════════════════════════
+   VISUAL UPGRADE — minimart brand theming + premium surfaces
+════════════════════════════════════════════════════════════ */
+
+/* brand the whole page with the minimart orange (#ff6000).
+   Higher specificity than the .lm-test token defaults. */
+.lm-test.mm-d {
+  --orange: #ff6000;
+  --o-btn: #ff6000;
+  --o-btn-hover: #e65500;
+  --o-ink: #c2410c;
+  --o-soft: #fff3ee;
+  --orange-glow: rgba(255, 96, 0, 0.14);
+}
+
+/* premium hero — warm gradient with brand glows + lift shadow */
+.mm-d .ld-hero {
+  position: relative;
+  background:
+    radial-gradient(600px 300px at 88% -15%, rgba(255, 122, 53, 0.38), transparent 62%),
+    radial-gradient(520px 280px at -12% 115%, rgba(255, 96, 0, 0.24), transparent 58%),
+    linear-gradient(135deg, #17130f 0%, #241812 55%, #3b2214 100%);
+  box-shadow: 0 24px 60px rgba(23, 19, 15, 0.35);
+}
+
+.mm-d .ld-hero__grid {
+  position: relative;
+  z-index: 1;
+}
+
+/* eyebrow becomes a glass pill */
+.mm-d .ld-hero__eyebrow {
+  width: max-content;
+  padding: 6px 13px;
+  border-radius: 999px;
+  background: rgba(255, 92, 0, 0.16);
+  border: 1px solid rgba(255, 138, 69, 0.4);
+  color: #ffc9a8;
+  margin-bottom: 16px;
+}
+
+/* gradient headline accent */
+.mm-d .ld-hero__title em {
+  background: linear-gradient(120deg, #ff8a45, #ffb38a);
+  -webkit-background-clip: text;
+  background-clip: text;
+  color: transparent;
+}
+
+/* hero chips — glass with brand hover */
+.mm-d .ld-hero__chip {
+  background: rgba(255, 255, 255, 0.12);
+  border: 1px solid rgba(255, 255, 255, 0.22);
+  transition: background 0.15s ease, border-color 0.15s ease,
+    transform 0.15s ease;
+}
+
+.mm-d .ld-hero__chip:hover {
+  background: rgba(255, 96, 0, 0.3);
+  border-color: rgba(255, 138, 69, 0.55);
+  transform: translateY(-1px);
+}
+
+/* stat cards — frosted glass with hover lift */
+.mm-d .ld-stat {
+  background: rgba(255, 255, 255, 0.08);
+  border: 1px solid rgba(255, 255, 255, 0.14);
+  backdrop-filter: blur(6px);
+  -webkit-backdrop-filter: blur(6px);
+  transition: transform 0.18s ease, background 0.18s ease,
+    border-color 0.18s ease;
+}
+
+.mm-d .ld-stat:hover {
+  transform: translateY(-3px);
+  background: rgba(255, 255, 255, 0.12);
+  border-color: rgba(255, 138, 69, 0.45);
+}
+
+/* live pulse dot on the flash countdown pill */
+.mm-d-countbox::before {
+  content: "";
+  width: 7px;
+  height: 7px;
+  border-radius: 50%;
+  background: #ff5c00;
+  flex-shrink: 0;
+  animation: mm-d-pulse 1.4s ease-out infinite;
+}
+
+@keyframes mm-d-pulse {
+  0% {
+    box-shadow: 0 0 0 0 rgba(255, 92, 0, 0.55);
+  }
+  70% {
+    box-shadow: 0 0 0 8px rgba(255, 92, 0, 0);
+  }
+  100% {
+    box-shadow: 0 0 0 0 rgba(255, 92, 0, 0);
+  }
+}
+
+/* brand active tab (was flat black) */
+.mm-d-tab.active {
+  background: linear-gradient(135deg, #ff6000, #ff8a45);
+  border-color: transparent;
+  color: #fff;
+  box-shadow: 0 6px 16px rgba(255, 96, 0, 0.32);
+}
+
+/* card hover lift — scoped to this page only */
+.mm-d .ld-grid .lsc {
+  transition: transform 0.18s ease, box-shadow 0.18s ease;
+}
+
+.mm-d .ld-grid .lsc:hover {
+  transform: translateY(-4px);
+  box-shadow: 0 16px 34px rgba(20, 18, 16, 0.13);
+}
+
+/* seller CTA + trust get a touch more presence */
+.mm-d .ld-cta {
+  box-shadow: 0 18px 44px rgba(255, 96, 0, 0.28);
+}
+
+.mm-d .ld-trust__item {
+  transition: transform 0.15s ease, border-color 0.15s ease;
+}
+
+.mm-d .ld-trust__item:hover {
+  transform: translateY(-2px);
+  border-color: rgba(255, 96, 0, 0.4);
+}
