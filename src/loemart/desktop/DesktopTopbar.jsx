@@ -167,10 +167,10 @@ export default function DesktopTopbar() {
     };
   }, [loadHistory]);
 
-  /* open on first paint; close on outside click OR any page scroll
-     (so scrolling the page down/up dismisses the history dropdown) */
+  /* history opens ONLY when the user clicks/focuses the search bar
+     (never on page load/refresh); closes on outside click OR any
+     page scroll */
   useEffect(() => {
-    setHistOpen(true);
     const onDocDown = (e) => {
       if (!e.target?.closest?.(".ld-search")) setHistOpen(false);
     };
