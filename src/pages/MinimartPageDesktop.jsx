@@ -10,6 +10,10 @@ import {
   ChevronLeft,
   ChevronRight,
   Clock,
+  ArrowRight,
+  Shield,
+  Truck,
+  CheckCircle2,
 } from "lucide-react";
 import SearchMasonryCard from "../loemart/SearchMasonryCard";
 import Footer from "../components/Footer";
@@ -622,6 +626,41 @@ export default function MinimartPageDesktop() {
               </div>
             )}
           </section>
+
+          {/* ──────── SELLER CTA ──────── */}
+          <section className="ld-cta">
+            <div>
+              <h2>Selling something?</h2>
+              <p>
+                Reach thousands of buyers across Nigeria — list in minutes,
+                get paid through escrow.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigate("/minimart/add")}
+            >
+              Start Selling <ArrowRight size={15} aria-hidden="true" />
+            </button>
+          </section>
+
+          {/* ──────── TRUST ──────── */}
+          <div className="ld-trust">
+            <div className="ld-trust__item">
+              <Shield size={18} aria-hidden="true" /> Escrow-protected
+              payments
+            </div>
+            <div className="ld-trust__item">
+              <ShoppingBag size={18} aria-hidden="true" /> One cart across the
+              market
+            </div>
+            <div className="ld-trust__item">
+              <Truck size={18} aria-hidden="true" /> Nationwide delivery
+            </div>
+            <div className="ld-trust__item">
+              <CheckCircle2 size={18} aria-hidden="true" /> Verified sellers
+            </div>
+          </div>
         </div>
       </main>
 
