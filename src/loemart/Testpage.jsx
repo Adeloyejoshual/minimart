@@ -4,11 +4,11 @@ import { useNavigate } from "react-router-dom";
 /* ── Components (never inlined) ─────────────────────────────── */
 import Footer from "../components/Footer";
 import BottomNav from "../components/BottomNav";
+import MobileMenuDrawer from "./MobileMenuDrawer";
 
 /* ── Icons (lucide-react — one icon set for the whole app) ──── */
 import {
   Menu,
-  X,
   Search as SearchIcon,
   Clock,
   User,
@@ -898,24 +898,18 @@ export default function Testpage() {
     closeMenu();
   };
 
-  /* ── focus trap for drawer ──────────────────────────────── */
-  const handleDrawerKeyDown = (e) => {
-    if (e.key !== "Tab") return;
-    const drawer = e.currentTarget;
-    const focusable = drawer.querySelectorAll(
-      'button, a, [tabindex]:not([tabindex="-1"])'
-    );
-    if (!focusable.length) return;
-    const first = focusable[0];
-    const last = focusable[focusable.length - 1];
-    if (e.shiftKey && document.activeElement === first) {
-      e.preventDefault();
-      last.focus();
-    } else if (!e.shiftKey && document.activeElement === last) {
-      e.preventDefault();
-      first.focus();
-    }
-  };
+  /* drawer links — rendered by <MobileMenuDrawer /> */
+  const drawerItems = [
+    { label: "Home", path: ROUTES.home },
+    { label: "Loemart Local", path: ROUTES.local },
+    { label: "Loemart Market", path: ROUTES.market },
+    { label: "Deals", path: ROUTES.deals },
+    { label: "Start Selling", path: ROUTES.sell },
+    {
+      label: isLoggedIn() ? "Profile" : "Login or Register",
+      path: isLoggedIn() ? ROUTES.account : ROUTES.login,
+    },
+  ];
 
   /* ================================================================
      RENDER
@@ -1059,51 +1053,12 @@ export default function Testpage() {
         </div>
       </header>
 
-      {/* ──────── MOBILE DRAWER ──────── */}
-      <div
-        className={`lm-mobile-overlay${menuOpen ? " open" : ""}`}
-        onClick={closeMenu}
-        aria-hidden={!menuOpen}
-      >
-        <nav
-          className="lm-mobile-drawer"
-          onClick={(e) => e.stopPropagation()}
-          onKeyDown={handleDrawerKeyDown}
-          aria-label="Main navigation"
-        >
-          <button
-            className="lm-mobile-drawer-close"
-            onClick={closeMenu}
-            aria-label="Close navigation menu"
-          >
-            <X size={22} strokeWidth={2.4} />
-          </button>
-
-          <button className="lm-mobile-link" onClick={navTo(ROUTES.home)}>
-            Home
-          </button>
-          <button className="lm-mobile-link" onClick={navTo(ROUTES.local)}>
-            Loemart Local
-          </button>
-          <button className="lm-mobile-link" onClick={navTo(ROUTES.market)}>
-            Loemart Market
-          </button>
-          <button className="lm-mobile-link" onClick={navTo(ROUTES.deals)}>
-            Deals
-          </button>
-          <button className="lm-mobile-link" onClick={navTo(ROUTES.sell)}>
-            Start Selling
-          </button>
-          <button
-            className="lm-mobile-link"
-            onClick={navTo(
-              isLoggedIn() ? ROUTES.account : ROUTES.login
-            )}
-          >
-            {isLoggedIn() ? "Profile" : "Login or Register"}
-          </button>
-        </nav>
-      </div>
+      {/* ──────── MOBILE DRAWER (own component) ──────── */}
+      <MobileMenuDrawer
+        open={menuOpen}
+        onClose={closeMenu}
+        items={drawerItems}
+      />
 
       {/* ──────── 2. HERO + MARKETPLACE CARDS ──────── */}
       <section className="lm-hero">
