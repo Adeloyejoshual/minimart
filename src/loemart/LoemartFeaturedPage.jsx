@@ -528,7 +528,7 @@ export default function LoemartFeaturedPage() {
      ================================================================ */
 
   return (
-    <div className="lm-test">
+    <div className="lm-test lm-test--with-bn">
       {/* ──────── HEADER ──────── */}
       <header className="lm-header">
         <div className="lm-container lm-header-inner">

@@ -916,7 +916,7 @@ export default function Testpage() {
      ================================================================ */
 
   return (
-    <div className="lm-test">
+    <div className="lm-test lm-test--with-bn">
       {/* ──────── 1. HEADER + SEARCH ──────── */}
       <header className="lm-header">
         <div className="lm-container lm-header-inner">
