@@ -16,6 +16,18 @@ const getToken = () =>
   localStorage.getItem("token") ||
   null;
 
+/* Guest cart count from mm_cart (same contract as the loemart pages) */
+const readGuestCartCount = () => {
+  try {
+    const items = JSON.parse(localStorage.getItem("mm_cart") || "[]");
+    return Array.isArray(items)
+      ? items.reduce((s, i) => s + (Number(i.qty) || 1), 0)
+      : 0;
+  } catch {
+    return 0;
+  }
+};
+
 /* ═══════════════════════════════════════════════════════════════
    ICONS
 ═══════════════════════════════════════════════════════════════ */
@@ -25,6 +37,14 @@ const Icons = {
       strokeWidth="2" strokeLinecap="round">
       <circle cx="11" cy="11" r="8" />
       <line x1="21" y1="21" x2="16.65" y2="16.65" />
+    </svg>
+  ),
+  cart: () => (
+    <svg viewBox="0 0 24 24" fill="none" stroke="currentColor"
+      strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+      <circle cx="9" cy="20" r="1.6" />
+      <circle cx="17" cy="20" r="1.6" />
+      <path d="M3 4h2l2.6 11.2a2 2 0 0 0 2 1.6h6.9a2 2 0 0 0 2-1.6L20 8H6" />
     </svg>
   ),
   bell: () => (
@@ -168,7 +188,7 @@ const SearchBar = memo(function SearchBar() {
     e.preventDefault();
     const q = query.trim();
     if (q.length >= 2) {
-      navigate(`/search?q=${encodeURIComponent(q)}`);
+      navigate(`/0/search?q=${encodeURIComponent(q)}`);
       setQuery("");
     }
   };
@@ -344,6 +364,7 @@ function DesktopHeader({ user, onLogout }) {
   const [unreadNotifs,  setUnreadNotifs]  = useState(0);
   const [unreadMsgs,    setUnreadMsgs]    = useState(0);
   const [savedCount,    setSavedCount]    = useState(0);
+  const [cartCount,     setCartCount]     = useState(0);
 
   /* Scroll detection */
   useEffect(() => {
@@ -371,6 +392,42 @@ function DesktopHeader({ user, onLogout }) {
     axios.get(`${API}/saved/count`, { headers })
       .then((r) => setSavedCount(Number(r.data?.count ?? 0)))
       .catch(() => {});
+  }, [user]);
+
+  /* Cart count — guest mm_cart or server cart; live via cart-updated */
+  useEffect(() => {
+    const refresh = async () => {
+      const token = getToken();
+      if (!token || !user) {
+        setCartCount(readGuestCartCount());
+        return;
+      }
+      try {
+        const r = await axios.get(`${API}/cart`, {
+          headers: { Authorization: `Bearer ${token}` },
+        });
+        const items =
+          r.data?.items ?? r.data?.data?.items ?? r.data?.cart ?? [];
+        setCartCount(
+          Array.isArray(items)
+            ? items.reduce(
+                (s, i) => s + (Number(i.qty) || Number(i.quantity) || 1),
+                0
+              )
+            : readGuestCartCount()
+        );
+      } catch {
+        setCartCount(readGuestCartCount());
+      }
+    };
+    refresh();
+    const onCart = () => refresh();
+    window.addEventListener("cart-updated", onCart);
+    window.addEventListener("storage", onCart);
+    return () => {
+      window.removeEventListener("cart-updated", onCart);
+      window.removeEventListener("storage", onCart);
+    };
   }, [user]);
 
   /* Close dropdown on route change */
@@ -434,6 +491,15 @@ function DesktopHeader({ user, onLogout }) {
                 active={location.pathname === "/saved"}
               />
 
+              {/* Cart */}
+              <IconBtn
+                icon={<Icons.cart />}
+                label="Cart"
+                count={cartCount}
+                to="/shop/cart"
+                active={location.pathname === "/shop/cart"}
+              />
+
               {/* Separator */}
               <div className="dh__separator" aria-hidden="true" />
 
@@ -487,6 +553,15 @@ function DesktopHeader({ user, onLogout }) {
             </>
           ) : (
             <>
+              {/* Guest: Cart */}
+              <IconBtn
+                icon={<Icons.cart />}
+                label="Cart"
+                count={cartCount}
+                to="/shop/cart"
+                active={location.pathname === "/shop/cart"}
+              />
+
               {/* Guest: Sign In */}
               <motion.button
                 className="dh-signin"

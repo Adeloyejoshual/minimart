@@ -11,7 +11,6 @@ import {
   ChevronRight,
   Clock,
 } from "lucide-react";
-import DesktopTopbar from "../loemart/desktop/DesktopTopbar";
 import SearchMasonryCard from "../loemart/SearchMasonryCard";
 import Footer from "../components/Footer";
 import {
@@ -29,7 +28,8 @@ import "../styles/MinimartDesktop.css";
 /* ══════════════════════════════════════════════════════════════
    MinimartPageDesktop — /minimart on ≥1024px (Switched in
    MinimartPage.jsx exactly like HomePage/HomePageDesktop).
-   Professional market home: glass DesktopTopbar, hero with live
+   Professional market home: the site-wide DesktopHeader (rendered by
+   App's SiteHeader — no second header here), hero with live
    flash countdown, Flash / Sponsored / Trending sections, and a
    tabbed+chipped catalog with block paging (30×3, same data layer
    as the mobile page: fetchProductsPage + admin section partition).
@@ -346,8 +346,6 @@ export default function MinimartPageDesktop() {
 
   return (
     <div className="lm-test ld-page mm-d">
-      <DesktopTopbar />
-
       <main className="ld-main">
         <div className="ld-container">
           {/* ──────── HERO ──────── */}
