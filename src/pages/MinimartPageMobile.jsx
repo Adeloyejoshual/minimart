@@ -742,7 +742,10 @@ export default function HomePageMobile({ user }) {
         minHeight: '100vh',
         backgroundColor: '#f5f5f7',
         paddingTop: headerHeight,
-        paddingBottom: 80,
+        /* flush footer above the fixed BottomNav (52px item + 1px border),
+           same formula as .lm-test--with-bn — was 80px, which left a
+           white gap above the nav */
+        paddingBottom: 'calc(53px + env(safe-area-inset-bottom, 0px))',
         overflowX: 'clip',
       }}
     >
