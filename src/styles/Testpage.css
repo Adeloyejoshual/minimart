@@ -167,12 +167,7 @@
   border: 1.5px solid var(--bd);
   border-radius: var(--r-sm);
   padding: 4px;
-  /* max-height/opacity/padding/border-width drive the scroll
-     hide-show collapse (see .lm-header--bar-hidden below) */
-  max-height: 80px;
-  transition: border-color 0.2s, box-shadow 0.2s,
-    max-height 0.22s ease, opacity 0.18s ease, padding 0.22s ease,
-    border-width 0.22s ease, visibility 0.22s;
+  transition: border-color 0.2s, box-shadow 0.2s;
 }
 
 .lm-search:focus-within {
@@ -217,18 +212,6 @@
 
 .lm-search button:hover {
   background: var(--o-btn-hover);
-}
-
-/* Scroll hide/show: bar collapses while scrolling down, reappears
-   when the user scrolls up or simply stops (JS toggles the class) */
-.lm-header--bar-hidden .lm-search {
-  max-height: 0;
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  padding-top: 0;
-  padding-bottom: 0;
-  border-width: 0;
 }
 
 /* ── Header search: recent-searches dropdown ── */

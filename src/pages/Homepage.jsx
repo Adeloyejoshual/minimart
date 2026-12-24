@@ -5,7 +5,6 @@ import MobileHeroBanner from '../loemart/mobile/MobileHeroBanner';
 import MobileCampaignSpotlight from '../loemart/mobile/MobileCampaignSpotlight';
 import MasonryCard from '../loemart/mobile/MasonryCard';
 import VariantBottomSheet from '../pages/MarketDetail/VariantBottomSheet';
-import FloatingCartButton from '../components/FloatingCartButton';
 import Footer from '../components/Footer';
 import BottomNav from '../components/BottomNav';
 import AuthLoader from '../components/AuthLoader';
@@ -959,7 +958,6 @@ export default function HomePageMobile({ user }) {
       <Footer />
       <BottomNav />
 
-      <FloatingCartButton count={cartCount} onClick={handleCartNavigate} />
 
       <button
         type="button"
