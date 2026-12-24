@@ -18,8 +18,8 @@ import "../../styles/LoemartDesktop.css";
 
 const ROUTES = {
   home: "/loemart",
-  local: "/nearby",
-  market: "/trending",
+  local: "/p2p",
+  market: "/minimart",
   deals: "/deals",
   flash: "/flash-sales",
   featured: "/featured",
