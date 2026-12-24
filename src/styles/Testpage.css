@@ -47,7 +47,15 @@
   min-height: 100vh;
   -webkit-font-smoothing: antialiased;
   -moz-osx-font-smoothing: grayscale;
-  padding-bottom: calc(64px + env(safe-area-inset-bottom, 0px) + 24px);
+  padding-bottom: 0;
+}
+
+/* Pages that render the fixed BottomNav reserve exactly its height
+   (52px item + 1px border + safe-area) — the footer sits flush
+   above it with no extra white strip. Pages without the nav
+   (Search, Category) need no clearance at all. */
+.lm-test--with-bn {
+  padding-bottom: calc(53px + env(safe-area-inset-bottom, 0px));
 }
 
 .lm-test *,
@@ -1350,7 +1358,8 @@
   top: 0;
   left: 0; /* slides in from the LEFT */
   width: min(320px, 85vw);
-  height: 100%;
+  height: auto; /* shrink to the links — no empty white space */
+  max-height: 100%;
   background: white;
   padding: 24px;
   display: flex;
