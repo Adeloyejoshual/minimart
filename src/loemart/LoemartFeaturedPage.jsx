@@ -31,7 +31,7 @@ import {
   ArrowLeft,
   Search as SearchIcon,
   User,
-  ShoppingBag,
+  ShoppingBasket,
   Star,
   ArrowUp,
   Package,
@@ -582,7 +582,7 @@ export default function LoemartFeaturedPage() {
               onClick={() => navigate(ROUTES.cart)}
               aria-label={`Cart, ${cartCount} items`}
             >
-              <ShoppingBag size={18} strokeWidth={2.2} aria-hidden="true" />
+              <ShoppingBasket size={18} strokeWidth={2.2} aria-hidden="true" />
               <span>Cart</span>
               {cartCount > 0 && (
                 <span className="lm-cart-count">{cartCount}</span>

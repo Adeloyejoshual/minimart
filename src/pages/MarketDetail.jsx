@@ -35,7 +35,6 @@ import DescriptionPage from "./MarketDetail/DescriptionPage";
 import SizeGuidePage from "./MarketDetail/SizeGuidePage";
 import ReviewsPage from "./MarketDetail/ReviewsPage";
 import { Icon } from "./MarketDetail/icons";
-import FloatingCartButton from "../components/FloatingCartButton";
 import Footer from "../components/Footer";
 
 import "../styles/MarketDetail.css";
@@ -2020,15 +2019,6 @@ export default function MarketDetail() {
             )}
           </div>
         </div>
-      )}
-
-      {/* Draggable Floating Cart Button */}
-      {cartCount > 0 && (
-        <FloatingCartButton
-          count={cartCount}
-          onClick={goToCart}
-          icon={Icon.cart}
-        />
       )}
 
       <VariantBottomSheet

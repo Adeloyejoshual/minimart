@@ -4,7 +4,6 @@ import { useNavigate } from "react-router-dom";
 /* ── Components (never inlined) ─────────────────────────────── */
 import Footer from "../components/Footer";
 import BottomNav from "../components/BottomNav";
-import FloatingCartButton from "../components/FloatingCartButton";
 
 /* ── Icons (lucide-react — one icon set for the whole app) ──── */
 import {
@@ -553,7 +552,6 @@ export default function Testpage() {
   const [searchQuery, setSearchQuery] = useState("");
   const [searchHistOpen, setSearchHistOpen] = useState(false);
   const [searchHistItems, setSearchHistItems] = useState([]);
-  const [searchBarHidden, setSearchBarHidden] = useState(false);
   const [countdown, setCountdown] = useState("00:00:00");
   const [showScrollTop, setShowScrollTop] = useState(false);
   const [cartCount, setCartCount] = useState(0);
@@ -561,7 +559,6 @@ export default function Testpage() {
   const menuBtnRef = useRef(null);
   const searchInputRef = useRef(null);
   const searchHistTimerRef = useRef(null);
-  const scrollTimerRef = useRef(null);
 
   /* ── data fetching ──────────────────────────────────────── */
   useEffect(() => {
@@ -880,38 +877,6 @@ export default function Testpage() {
     };
   }, []);
 
-  /* Scroll down → the header search bar collapses; scrolling up or
-     simply stopping (debounced) brings it back. */
-  useEffect(() => {
-    let lastY = window.scrollY;
-
-    const onScroll = () => {
-      const y = window.scrollY;
-      const delta = y - lastY;
-
-      if (delta > 6 && y > 140) {
-        setSearchBarHidden(true);
-        setSearchHistOpen(false); // don't leave the dropdown floating
-      } else if (delta < -6) {
-        setSearchBarHidden(false); // scrolling up → show immediately
-      }
-      lastY = y;
-
-      // "user stopped scrolling" → show the bar again
-      if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
-      scrollTimerRef.current = setTimeout(
-        () => setSearchBarHidden(false),
-        240
-      );
-    };
-
-    window.addEventListener("scroll", onScroll, { passive: true });
-    return () => {
-      window.removeEventListener("scroll", onScroll);
-      if (scrollTimerRef.current) clearTimeout(scrollTimerRef.current);
-    };
-  }, []);
-
   const handleSearch = (e) => {
     e.preventDefault();
     const t = searchQuery.trim();
@@ -959,11 +924,7 @@ export default function Testpage() {
   return (
     <div className="lm-test">
       {/* ──────── 1. HEADER + SEARCH ──────── */}
-      <header
-        className={`lm-header${
-          searchBarHidden ? " lm-header--bar-hidden" : ""
-        }`}
-      >
+      <header className="lm-header">
         <div className="lm-container lm-header-inner">
           <button
             className="lm-mobile-menu-btn"
@@ -1088,7 +1049,7 @@ export default function Testpage() {
               onClick={() => navigate(ROUTES.cart)}
               aria-label={`Cart, ${cartCount} items`}
             >
-              <ShoppingBag size={18} strokeWidth={2.2} aria-hidden="true" />
+              <ShoppingBasket size={18} strokeWidth={2.2} aria-hidden="true" />
               <span>Cart</span>
               {cartCount > 0 && (
                 <span className="lm-cart-count">{cartCount}</span>
@@ -1508,8 +1469,6 @@ export default function Testpage() {
 
       {/* ──────── PERSISTENT UI ──────── */}
       <BottomNav />
-      <FloatingCartButton count={cartCount} />
-
       <button
         className={`lm-scroll-top${showScrollTop ? " visible" : ""}`}
         onClick={() =>
