@@ -167,14 +167,20 @@ export default function DesktopTopbar() {
     };
   }, [loadHistory]);
 
-  /* open on first paint, close on outside click */
+  /* open on first paint; close on outside click OR any page scroll
+     (so scrolling the page down/up dismisses the history dropdown) */
   useEffect(() => {
     setHistOpen(true);
     const onDocDown = (e) => {
       if (!e.target?.closest?.(".ld-search")) setHistOpen(false);
     };
+    const onScroll = () => setHistOpen(false);
     document.addEventListener("mousedown", onDocDown);
-    return () => document.removeEventListener("mousedown", onDocDown);
+    window.addEventListener("scroll", onScroll, { passive: true });
+    return () => {
+      document.removeEventListener("mousedown", onDocDown);
+      window.removeEventListener("scroll", onScroll);
+    };
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, []);
 
