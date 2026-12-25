@@ -4,6 +4,7 @@ import { pool } from "../../config/db.js";
 import { verifyAdmin } from "./middleware.js";
 import { sendShipmentNotifications } from "../../services/orderShipNotification.js";
 import { syncShippedOrderToDelivery } from "../../services/deliveryIntegration.js";
+import { bulkAdvance, BULK_ACTIONS } from "../../services/adminOrderTransitions.js";
 
 const router = express.Router();
 router.use(verifyAdmin);
@@ -35,19 +36,75 @@ router.get("/", async (req, res) => {
     const { rows } = await pool.query(`
       SELECT o.id, o.tracking_id, o.status,
              o.subtotal AS total, o.created_at,
+             o.order_group_id,
+             og.tracking_id AS parent_tracking_id,
+             og.status      AS group_status,
+             og.grand_total AS group_total,
              u.name AS buyer_name, u.email AS buyer_email,
+             s.name AS seller_name,
              (SELECT COUNT(*)::int FROM public.order_items oi
                WHERE oi.order_id = o.id) AS item_count
       FROM public.orders o
       LEFT JOIN public.order_groups og ON og.id = o.order_group_id
       LEFT JOIN market.users u ON u.id = og.user_id
-      ORDER BY o.created_at DESC
+      LEFT JOIN market.users s ON s.id = o.seller_id
+      ORDER BY og.created_at DESC NULLS LAST, o.created_at DESC
       LIMIT 300
     `);
     res.json(rows);
   } catch (err) {
     console.error("[admin/orders] list:", err.message);
     res.status(500).json({ error: "Failed to fetch orders" });
+  }
+});
+
+/* POST /bulk -> apply one action to many seller sub-orders at once
+   body: { ids?: uuid[], orderGroupId?: uuid, action: confirmed|processing|shipped|delivered|cancelled, note?: string }
+   Each sub-order is fast-forwarded through the intermediate stages
+   (pending → confirmed → processing → shipped → delivered) in its own
+   transaction, so one bad row never blocks the rest. */
+router.post("/bulk", async (req, res) => {
+  const { ids = [], orderGroupId, action, note } = req.body ?? {};
+
+  if (!BULK_ACTIONS.includes(action)) {
+    return res.status(400).json({
+      success: false,
+      message: `Invalid action "${action}". Use one of: ${BULK_ACTIONS.join(", ")}`,
+    });
+  }
+
+  const cleanIds = Array.isArray(ids) ? ids.filter((id) => UUID_RE.test(String(id))) : [];
+  const groupId  = orderGroupId && UUID_RE.test(String(orderGroupId)) ? orderGroupId : null;
+
+  if (!cleanIds.length && !groupId) {
+    return res.status(400).json({ success: false, message: "Provide ids[] or orderGroupId" });
+  }
+  if (cleanIds.length > 200) {
+    return res.status(400).json({ success: false, message: "Maximum 200 orders per bulk action" });
+  }
+
+  try {
+    const summary = await bulkAdvance({
+      orderIds    : cleanIds,
+      orderGroupId: groupId,
+      target      : action,
+      adminId     : req.admin?.id ?? null,
+      note        : note?.trim() || null,
+    });
+
+    const label = action.replaceAll("_", " ");
+    const parts = [`${summary.updated.length} marked ${label}`];
+    if (summary.skipped.length) parts.push(`${summary.skipped.length} skipped`);
+    if (summary.failed.length)  parts.push(`${summary.failed.length} failed`);
+
+    return res.status(summary.failed.length && !summary.updated.length ? 500 : 200).json({
+      success: summary.failed.length === 0,
+      message: parts.join(", "),
+      data   : summary,
+    });
+  } catch (err) {
+    console.error("[admin/orders] bulk:", err.message);
+    return res.status(500).json({ success: false, message: `Bulk update failed: ${err.message}` });
   }
 });
 
