@@ -96,7 +96,10 @@
 .hm-page {
   flex           : 1;
   min-height     : 100dvh;
-  padding-bottom : calc(88px + env(safe-area-inset-bottom));
+  /* Reserve exactly the fixed BottomNav height (52px item + 1px border)
+     + safe-area — the footer is the last block, so it must clear the nav
+     instead of slipping behind it. */
+  padding-bottom : calc(53px + env(safe-area-inset-bottom, 0px));
 }
 
 /* ══════════════════════════════════════════════════════════════
