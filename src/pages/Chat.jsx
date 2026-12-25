@@ -1091,6 +1091,17 @@ export default function Chat({ user }) {
     }
   }, [otherUser, blocking]);
 
+  /* close the emoji panel on any tap outside it (incl. the chat bar) */
+  useEffect(() => {
+    if (!showEmoji) return;
+    const onDown = (e) => {
+      if (e.target.closest?.(".chat-emoji-panel, .chat-emoji-toggle")) return;
+      setShowEmoji(false);
+    };
+    document.addEventListener("pointerdown", onDown);
+    return () => document.removeEventListener("pointerdown", onDown);
+  }, [showEmoji]);
+
   /* toast auto-hide */
   useEffect(() => {
     if (!toastMsg) return;
