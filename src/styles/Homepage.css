@@ -11,10 +11,10 @@
   --hm-navy          : #1a1a2e;
   --hm-navy-mid      : #16213e;
   --hm-navy-deep     : #0f3460;
-  --hm-orange        : #ff6b35;
-  --hm-orange-soft   : rgba(255, 107, 53, 0.12);
-  --hm-orange-hover  : #e64a19;
-  --hm-orange-glow   : rgba(255, 107, 53, 0.35);
+  --hm-orange        : #ff6000;
+  --hm-orange-soft   : rgba(255, 96, 0, 0.12);
+  --hm-orange-hover  : #e64f00;
+  --hm-orange-glow   : rgba(255, 96, 0, 0.35);
 
   /* Green — price / verified / positive */
   --hm-green         : #16a34a;
@@ -87,7 +87,7 @@
   display        : flex;
   flex-direction : column;
   min-height     : 100dvh;
-  background     : #f4f4f8;
+  background     : #f5f5f7;
   font-family    : var(--hm-font);
   -webkit-font-smoothing : antialiased;
   -moz-osx-font-smoothing: grayscale;
@@ -127,7 +127,7 @@
 .hm-hero {
   position   : relative;
   overflow   : hidden;
-  background : linear-gradient(145deg, #1a1a2e 0%, #16213e 55%, #0f3460 100%);
+  background : linear-gradient(150deg, #2a1408 0%, #1a1a2e 70%, #16213e 100%);
   padding    : 40px 16px 28px;
 }
 
@@ -140,7 +140,7 @@
   position      : absolute;
   width         : 280px;
   height        : 280px;
-  background    : radial-gradient(circle, rgba(255,107,53,0.28) 0%, transparent 70%);
+  background    : radial-gradient(circle, rgba(255,96,0,0.28) 0%, transparent 70%);
   border-radius : 50%;
   top           : -100px;
   right         : -60px;
@@ -153,7 +153,7 @@
   position      : absolute;
   width         : 220px;
   height        : 220px;
-  background    : radial-gradient(circle, rgba(100,60,255,0.2) 0%, transparent 70%);
+  background    : radial-gradient(circle, rgba(255,96,0,0.3) 0%, transparent 70%);
   border-radius : 50%;
   bottom        : -60px;
   left          : -40px;
@@ -190,9 +190,9 @@
   display        : inline-flex;
   align-items    : center;
   gap            : 5px;
-  background     : rgba(255, 107, 53, 0.16);
-  color          : #ff9a6c;
-  border         : 1px solid rgba(255, 107, 53, 0.28);
+  background     : rgba(255, 96, 0, 0.16);
+  color          : #ff9a3d;
+  border         : 1px solid rgba(255, 96, 0, 0.28);
   border-radius  : var(--r-pill);
   padding        : 3px 11px;
   font-size      : 0.66rem;
@@ -219,7 +219,11 @@
 
 .hm-hero-em {
   font-style: normal;
-  color     : var(--hm-orange);
+  background: linear-gradient(90deg, #ff7a1a, #ffb066);
+  -webkit-background-clip: text;
+  background-clip: text;
+  -webkit-text-fill-color: transparent;
+  color: var(--hm-orange);
 }
 
 .hm-hero-sub {
@@ -324,24 +328,34 @@
   display       : inline-block;
   width         : 8px;
   height        : 8px;
-  background    : #ff9a6c;
+  background    : #ff9a3d;
   border-radius : 50%;
   flex-shrink   : 0;
+  box-shadow     : 0 0 0 0 rgba(255, 96, 0, 0.55);
   animation     : hm-pulse 2s ease-in-out infinite;
+}
+
+/* Ring pulse for the live location dot */
+@keyframes hm-pulse {
+  0%   { box-shadow: 0 0 0 0 rgba(255, 96, 0, 0.55); }
+  70%  { box-shadow: 0 0 0 7px rgba(255, 96, 0, 0); }
+  100% { box-shadow: 0 0 0 0 rgba(255, 96, 0, 0); }
 }
 
 /* ── Stats row ── */
 .hm-hero-stats {
   display        : flex;
-  align-items    : center;
+  align-items      : center;
   position       : relative;
   z-index        : 1;
-  background     : rgba(255, 255, 255, 0.06);
-  backdrop-filter: blur(12px);
-  border         : 1px solid rgba(255, 255, 255, 0.1);
+  background     : rgba(255, 255, 255, 0.1);
+  backdrop-filter: blur(14px);
+  -webkit-backdrop-filter: blur(14px);
+  border         : 1px solid rgba(255, 255, 255, 0.16);
   border-radius  : var(--r-md);
-  padding        : 11px 0;
+  padding        : 12px 0;
   margin-top     : 16px;
+  box-shadow     : 0 8px 24px rgba(0, 0, 0, 0.18);
 }
 
 .hm-hero-stat {
@@ -476,8 +490,8 @@
 }
 
 .hm-loc-bar-btn--active {
-  border-color : rgba(255, 107, 53, 0.35);
-  background   : rgba(255, 107, 53, 0.04);
+  border-color : rgba(255, 96, 0, 0.35);
+  background   : rgba(255, 96, 0, 0.04);
 }
 
 .hm-loc-bar-pin {
@@ -632,8 +646,8 @@
 }
 
 .hm-cat-btn:hover {
-  background   : rgba(255, 107, 53, 0.08);
-  border-color : rgba(255, 107, 53, 0.3);
+  background   : rgba(255, 96, 0, 0.08);
+  border-color : rgba(255, 96, 0, 0.3);
   color        : var(--hm-orange);
   transform    : translateY(-1px);
 }
@@ -642,7 +656,7 @@
   background   : var(--hm-orange);
   border-color : var(--hm-orange);
   color        : #fff;
-  box-shadow   : 0 3px 12px rgba(255, 107, 53, 0.3);
+  box-shadow   : 0 3px 12px rgba(255, 96, 0, 0.3);
 }
 
 .hm-cat-btn--active:hover {
@@ -888,9 +902,11 @@
 }
 
 .hm-section-link:hover {
-  background: rgba(255, 107, 53, 0.08);
+  background: rgba(255, 96, 0, 0.08);
   transform : translateX(2px);
 }
+
+.hm-section-link:active { transform: translateX(2px) scale(0.96); }
 
 .hm-cat-clear {
   font-size      : 0.72rem;
@@ -908,9 +924,9 @@
 }
 
 .hm-cat-clear:hover {
-  background   : rgba(255, 107, 53, 0.08);
+  background   : rgba(255, 96, 0, 0.08);
   color        : var(--hm-orange);
-  border-color : rgba(255, 107, 53, 0.25);
+  border-color : rgba(255, 96, 0, 0.25);
 }
 
 /* ══════════════════════════════════════════════════════════════
@@ -1508,7 +1524,8 @@
 
 .hm-empty-btn {
   padding      : 10px 22px;
-  background   : var(--hm-navy);
+  background   : linear-gradient(135deg, #ff7a1a, #ff6000);
+  box-shadow   : 0 6px 18px rgba(255, 96, 0, 0.3);
   color        : #fff;
   border       : none;
   border-radius: var(--r-pill);
@@ -1522,7 +1539,8 @@
   gap          : 6px;
 }
 
-.hm-empty-btn:hover { background: #2d2d4e; transform: translateY(-2px); }
+.hm-empty-btn:hover { transform: translateY(-2px); box-shadow: 0 10px 24px rgba(255, 96, 0, 0.4); }
+.hm-empty-btn:active { transform: scale(0.97); }
 
 .hm-empty-btn--ghost {
   background: transparent;
@@ -1532,6 +1550,8 @@
 
 .hm-empty-btn--ghost:hover {
   background   : var(--hm-glass);
+  box-shadow   : none;
+  transform    : translateY(-2px);
   color        : var(--hm-orange);
   border-color : var(--hm-orange);
 }
@@ -1676,7 +1696,7 @@
 
 .hm-sell-banner-btn {
   padding      : 11px 18px;
-  background   : linear-gradient(135deg, #ff6b35, #e64a19);
+  background   : linear-gradient(135deg, #ff6000, #e64f00);
   color        : #fff;
   border       : none;
   border-radius: var(--r-sm);
@@ -1686,7 +1706,7 @@
   cursor       : pointer;
   white-space  : nowrap;
   flex-shrink  : 0;
-  box-shadow   : 0 4px 16px rgba(255,107,53,0.38);
+  box-shadow   : 0 4px 16px rgba(255,96,0,0.38);
   transition   : all 0.2s ease;
   display      : inline-flex;
   align-items  : center;
@@ -1695,7 +1715,7 @@
 
 .hm-sell-banner-btn:hover {
   transform  : translateY(-2px);
-  box-shadow : 0 8px 24px rgba(255,107,53,0.5);
+  box-shadow : 0 8px 24px rgba(255,96,0,0.5);
 }
 
 .hm-sell-banner-btn:active { transform: scale(0.97); }
@@ -1704,7 +1724,7 @@
   position      : absolute;
   width         : 240px;
   height        : 240px;
-  background    : radial-gradient(circle, rgba(255,107,53,0.12) 0%, transparent 70%);
+  background    : radial-gradient(circle, rgba(255,96,0,0.12) 0%, transparent 70%);
   border-radius : 50%;
   bottom        : -110px;
   right         : -60px;
@@ -1724,7 +1744,7 @@
   align-items   : center;
   gap           : 5px;
   padding       : 11px 15px;
-  background    : linear-gradient(135deg, #ff6b35, #e64a19);
+  background    : linear-gradient(135deg, #ff6000, #e64f00);
   color         : #fff;
   border        : none;
   border-radius : var(--r-pill);
@@ -1732,7 +1752,7 @@
   font-weight   : 750;
   font-family   : var(--hm-font);
   cursor        : pointer;
-  box-shadow    : 0 5px 20px rgba(255,107,53,0.42),
+  box-shadow    : 0 5px 20px rgba(255,96,0,0.42),
                   0 2px 6px rgba(0,0,0,0.1);
   transition    : all 0.22s cubic-bezier(0.16,1,0.3,1);
 }
@@ -1747,7 +1767,7 @@
 
 .hm-fab:hover {
   transform  : translateY(-3px) scale(1.03);
-  box-shadow : 0 10px 28px rgba(255,107,53,0.52),
+  box-shadow : 0 10px 28px rgba(255,96,0,0.52),
                0 4px 10px rgba(0,0,0,0.1);
 }
 
@@ -1763,11 +1783,11 @@
   z-index         : 299;
   width           : 38px;
   height          : 38px;
-  border          : 1.5px solid var(--hm-glass-border);
+  border          : none;
   border-radius   : 50%;
-  background      : var(--hm-glass-strong);
+  background      : linear-gradient(135deg, #ff7a1a, #ff6000);
   backdrop-filter : blur(var(--hm-blur));
-  color           : var(--hm-text-2);
+  color           : #fff;
   cursor          : pointer;
   display         : flex;
   align-items     : center;
@@ -1791,6 +1811,7 @@
   opacity        : 1;
   transform      : translateY(0) scale(1);
   pointer-events : auto;
+  box-shadow     : 0 8px 20px rgba(255, 96, 0, 0.35);
 }
 
 .hm-scroll-top:hover {
@@ -1858,3 +1879,139 @@
   .hm-deal-disc       { border: 1px solid ButtonText; }
   .hm-feat-arrow      { border: 2px solid ButtonText; }
 }
+
+/* ══════════════════════════════════════════════════════════════
+   P2P PREMIUM PASS — brand-aligned, p2p-only (hm-* classes)
+   ══════════════════════════════════════════════════════════════ */
+
+/* "For you" chip — had no rule before */
+.hm-feed-personalised {
+  display         : inline-flex;
+  align-items     : center;
+  gap             : 3px;
+  margin-left     : 7px;
+  padding         : 2px 8px;
+  font-size       : 0.62rem;
+  font-weight     : 800;
+  letter-spacing  : 0.2px;
+  color           : #ff6000;
+  background      : rgba(255, 96, 0, 0.1);
+  border          : 1px solid rgba(255, 96, 0, 0.22);
+  border-radius   : var(--r-pill);
+  white-space     : nowrap;
+}
+
+/* Offline banner — had no rule before (unstyled text when offline) */
+.hm-offline-banner {
+  display         : flex;
+  align-items     : center;
+  gap             : 8px;
+  margin          : 10px 12px 0;
+  padding         : 9px 12px;
+  border-radius   : var(--r-md);
+  background      : #fff8ed;
+  border          : 1px solid rgba(255, 96, 0, 0.25);
+  box-shadow      : 0 2px 10px rgba(255, 96, 0, 0.08);
+}
+
+.hm-offline-banner-icon {
+  display         : flex;
+  align-items     : center;
+  justify-content : center;
+  flex-shrink     : 0;
+  width           : 26px;
+  height          : 26px;
+  border-radius   : 50%;
+  background      : rgba(255, 96, 0, 0.14);
+  color           : #ff6000;
+}
+
+.hm-offline-banner-text {
+  flex        : 1;
+  margin      : 0;
+  font-size   : 0.74rem;
+  font-weight  : 700;
+  color       : #8a3d00;
+  line-height : 1.35;
+}
+
+.hm-offline-banner-btn {
+  flex-shrink      : 0;
+  padding          : 5px 12px;
+  font-size        : 0.72rem;
+  font-weight      : 800;
+  font-family      : var(--hm-font);
+  color            : #fff;
+  background       : linear-gradient(135deg, #ff7a1a, #ff6000);
+  border           : none;
+  border-radius    : var(--r-pill);
+  cursor           : pointer;
+  box-shadow       : 0 3px 10px rgba(255, 96, 0, 0.28);
+}
+
+.hm-offline-banner-btn:active { transform: scale(0.96); }
+
+/* Tactile press feedback — feeds, rails, deals, section cards */
+.hm-feat-card,
+.hm-deal-card,
+.hm-sc,
+.hm-section-cards {
+  -webkit-tap-highlight-color : transparent;
+}
+
+.hm-feat-card:active,
+.hm-deal-card:active {
+  transform   : scale(0.97);
+  box-shadow  : 0 2px 8px rgba(0, 0, 0, 0.08);
+}
+
+/* Section heading icons */
+.hm-section-title svg { filter: drop-shadow(0 1px 2px rgba(255, 96, 0, 0.3)); }
+
+/* Hero eyebrow: glass pill, brand-tinted */
+.hm-hero-kicker {
+  background     : rgba(255, 96, 0, 0.18);
+  border-color   : rgba(255, 154, 61, 0.4);
+  color          : #ffb066;
+}
+
+/* Location pill: brand border */
+.hm-hero-loc {
+  border-color        : rgba(255, 154, 61, 0.3);
+  background          : rgba(255, 96, 0, 0.14);
+}
+
+.hm-hero-loc:hover {
+  background   : rgba(255, 96, 0, 0.22);
+  border-color : rgba(255, 154, 61, 0.45);
+  color        : #fff;
+}
+
+/* Sell banner: warm brand gradient + glow (was flat navy) */
+.hm-sell-banner {
+  background   : radial-gradient(120% 150% at 85% -10%, #ff8a3d 0%, rgba(255, 138, 61, 0) 55%),
+                 linear-gradient(140deg, #ff7a1a 0%, #e64f00 100%);
+  border       : 1px solid rgba(255, 255, 255, 0.2);
+  box-shadow   : 0 14px 34px rgba(255, 96, 0, 0.28);
+}
+
+/* Sell banner blob → soft white sheen */
+.hm-sell-banner-blob {
+  background : radial-gradient(circle, rgba(255, 255, 255, 0.22) 0%, transparent 70%);
+}
+
+.hm-sell-banner-btn {
+  border-radius : var(--r-pill);
+  box-shadow    : 0 8px 20px rgba(0, 0, 0, 0.18);
+}
+
+/* FAB: brand gradient + glow */
+.hm-fab {
+  background : linear-gradient(135deg, #ff7a1a, #ff6000);
+  box-shadow : 0 10px 26px rgba(255, 96, 0, 0.38);
+}
+
+.hm-fab:active { transform: scale(0.95); }
+
+/* Masonry wrapper: keeps press states readable */
+.hm-masonry { -webkit-tap-highlight-color: transparent; }
