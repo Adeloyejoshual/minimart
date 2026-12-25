@@ -936,3 +936,23 @@
     animation: none;
   }
 }
+/* ══════════════════════════════════════════════════════════════
+   NEAR YOU DESKTOP PREMIUM PASS
+   - Loemart brand gradient on CTAs and the Browse all button
+   - Press feedback on listing cards
+══════════════════════════════════════════════════════════════ */
+
+.nbd-feed-end-btn--ghost {
+  background  : linear-gradient(135deg, #ff6000, #e64f00);
+  border-color: transparent;
+  color       : #fff;
+  box-shadow  : 0 6px 20px rgba(255,96,0,0.32);
+}
+.nbd-feed-end-btn--ghost:hover {
+  background: linear-gradient(135deg, #ff6000, #e64f00);
+  opacity   : 0.92;
+}
+
+.nbd-root .masonry-card:active {
+  transform: scale(0.97);
+}

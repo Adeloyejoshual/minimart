@@ -1096,7 +1096,7 @@ export default function NearbyPageDesktop({ user }: { user?: any }) {
               <DesktopEmpty
                 gpsStatus={gpsStatus}
                 manualLocation={manualLocation}
-                onBrowseAll={() => navigate("/")}
+                onBrowseAll={() => navigate("/p2p")}
                 onOpenPicker={() => setPickerOpen(true)}
               />
             )}
@@ -1149,7 +1149,7 @@ export default function NearbyPageDesktop({ user }: { user?: any }) {
                       </button>
                       <button
                         className="nbd-feed-end-btn nbd-feed-end-btn--ghost"
-                        onClick={() => navigate("/")}
+                        onClick={() => navigate("/p2p")}
                       >
                         Browse all →
                       </button>
