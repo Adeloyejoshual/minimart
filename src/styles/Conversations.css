@@ -604,7 +604,7 @@
 
 /* ── Bottom spacer ── */
 .cv-spacer {
-  height: 90px;
+  height: calc(53px + env(safe-area-inset-bottom, 0px));
 }
 
 /* ── Dark Mode ── */
@@ -754,4 +754,36 @@
     background: #2a1515;
     color:      #f87171;
   }
+}
+/* ════════════════════════════════════════════════════════════
+   CONVERSATIONS PREMIUM PASS
+   - Loemart brand orange on active tab, unread badges and counts
+   - Warm tint on unread threads, press feedback on rows
+   - Spacer clears BottomNav exactly (53px + safe-area, was 90px)
+════════════════════════════════════════════════════════════ */
+
+.cv-tab--active {
+  color               : #ff6000;
+  border-bottom-color : #ff6000;
+}
+.cv-tab--active .cv-tab__count {
+  color      : #fff;
+  background : linear-gradient(135deg, #ff6000, #e64f00);
+}
+
+.cv-thread__badge {
+  background : linear-gradient(135deg, #ff6000, #e64f00);
+  box-shadow : 0 2px 8px rgba(255,96,0,0.35);
+}
+
+.cv-thread--unread {
+  background : #fff8f3;
+}
+.cv-thread--unread:hover {
+  background : #fff3ea;
+}
+
+.cv-thread:active {
+  background : #fff4ec;
+  transform  : scale(0.99);
 }
