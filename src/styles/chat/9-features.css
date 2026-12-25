@@ -302,3 +302,32 @@
 }
 .offer-reason-chip:active { background: rgba(255,96,0,0.1); }
 .modal-send:disabled { opacity: 0.6; cursor: default; }
+
+/* ════════════════════════════════════════════════════════════
+   REPORT SELLER — tips, options, minimums, brand, success actions
+════════════════════════════════════════════════════════════ */
+.report-sheet { --accent-red: #ff6000; }
+.report-submit-btn {
+  background: linear-gradient(135deg, #ff6000, #e64f00) !important;
+  border-color: transparent !important;
+  color: #fff !important;
+  box-shadow: 0 4px 14px rgba(255,96,0,0.32);
+}
+.report-submit-btn:disabled { opacity: 0.6; }
+.report-tips {
+  margin: 0 0 12px;
+  padding: 0 0 0 18px;
+  font-size: 12px;
+  color: #667781;
+  line-height: 1.6;
+}
+.report-required { color: #ff6000; font-weight: 600; }
+.report-check {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  margin: 0 0 8px;
+  font-size: 13px;
+  cursor: pointer;
+}
+.report-check input { accent-color: #ff6000; width: 16px; height: 16px; }

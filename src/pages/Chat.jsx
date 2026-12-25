@@ -1598,6 +1598,7 @@ export default function Chat({ user }) {
           threadId={threadId}
           userId={user?.id}
           otherUserName={otherUser?.name || "Seller"}
+          otherUserId={otherUser?.id}
           onClose={closeReportModal}
           onSuccess={() => {}}
         />

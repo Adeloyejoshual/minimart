@@ -504,10 +504,21 @@ router.delete("/:threadId", softAuth, async (req, res) => {
    POST /api/conversations/:threadId/report
    Submit a report — any thread member (buyer or seller)
 ═══════════════════════════════════════════════════════════════ */
+/* Adds the evidence column once per process (idempotent, safe to repeat) */
+let evidenceColumnReady = null;
+function ensureReportEvidenceColumn() {
+  if (!evidenceColumnReady) {
+    evidenceColumnReady = pool
+      .query(`ALTER TABLE public.chat_reports ADD COLUMN IF NOT EXISTS evidence JSONB NULL`)
+      .catch((err) => { evidenceColumnReady = null; throw err; });
+  }
+  return evidenceColumnReady;
+}
+
 router.post("/:threadId/report", softAuth, async (req, res) => {
   const { threadId }                               = req.params;
   const userId                                     = req.user?.id || req.body.userId;
-  const { reason, details = "", messageId = null } = req.body;
+  const { reason, details = "", messageId = null, includeEvidence = false } = req.body;
 
   const VALID_REASONS = [
     "spam",
@@ -531,6 +542,7 @@ router.post("/:threadId/report", softAuth, async (req, res) => {
   const client = await pool.connect();
   try {
     await client.query("BEGIN");
+    await ensureReportEvidenceColumn();
 
     const { rows: tr } = await client.query(
       `SELECT id, buyer_id, seller_id
@@ -567,12 +579,39 @@ router.post("/:threadId/report", softAuth, async (req, res) => {
       });
     }
 
+    /* optional evidence: the last messages in this chat, read server-side */
+    let evidence = null;
+    if (includeEvidence === true) {
+      const { rows: msgs } = await client.query(
+        `SELECT id, sender_id, message, message_type, created_at
+         FROM   public.chat_messages
+         WHERE  thread_id = $1
+           AND  COALESCE(deleted, false) = false
+         ORDER  BY created_at DESC
+         LIMIT  10`,
+        [threadId]
+      );
+      evidence = {
+        captured_at: new Date().toISOString(),
+        messages: msgs.reverse().map((m) => ({
+          id:           m.id,
+          sender_id:    m.sender_id,
+          message:      typeof m.message === "string" ? m.message.slice(0, 1000) : null,
+          message_type: m.message_type,
+          created_at:   m.created_at,
+        })),
+      };
+    }
+
     const { rows: report } = await client.query(
       `INSERT INTO public.chat_reports
-         (reporter_id, conversation_id, message_id, reason, details)
-       VALUES ($1, $2, $3, $4, $5)
+         (reporter_id, conversation_id, message_id, reason, details, evidence)
+       VALUES ($1, $2, $3, $4, $5, $6)
        RETURNING *`,
-      [userId, threadId, messageId || null, reason, details.slice(0, 1000)]
+      [
+        userId, threadId, messageId || null, reason, details.slice(0, 1000),
+        evidence ? JSON.stringify(evidence) : null,
+      ]
     );
 
     /* lock thread from automated cleanup while under review */
