@@ -1664,10 +1664,10 @@ export default function MarketDetail() {
             type="button"
             className="mdp-nf-btn mdp-nf-btn--primary"
             onClick={() =>
-              error === "404" ? navigate("/loemart") : window.location.reload()
+              error === "404" ? navigate("/p2p") : window.location.reload()
             }
           >
-            {error === "404" ? "Browse Products" : "Try Again"}
+            {error === "404" ? "Browse Local Market" : "Try Again"}
           </button>
         </div>
       </div>
