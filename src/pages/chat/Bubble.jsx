@@ -384,7 +384,10 @@ function Bubble({
   const showText     = msg.message && !(hasMedia && AUTO_PREVIEW.test(msg.message.trim()));
 
   return (
-    <div className={`chat-row ${mine ? "chat-row--me" : "chat-row--them"}`}>
+    <div
+      data-msg-id={msg.id}
+      className={`chat-row ${mine ? "chat-row--me" : "chat-row--them"}`}
+    >
       <div
         ref={bubbleRef}
         className={[

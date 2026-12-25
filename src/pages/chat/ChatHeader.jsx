@@ -9,6 +9,7 @@ const HeaderMenu = memo(function HeaderMenu({
   otherUser, navigate, onClose,
   onMute, muted,
   onDeleteChat, onReport, isBuyer,
+  onSearch, onBlock,
 }) {
   useEffect(() => {
     const h = e => { if (e.key === "Escape") onClose(); };
@@ -32,6 +33,14 @@ const HeaderMenu = memo(function HeaderMenu({
   const handleReport = useCallback(() => {
     onClose(); onReport();
   }, [onClose, onReport]);
+
+  const handleSearch = useCallback(() => {
+    onClose(); onSearch?.();
+  }, [onClose, onSearch]);
+
+  const handleBlock = useCallback(() => {
+    onClose(); onBlock?.();
+  }, [onClose, onBlock]);
 
   return (
     <>
@@ -60,12 +69,32 @@ const HeaderMenu = memo(function HeaderMenu({
 
         <button
           className="chat-menu-item"
+          onClick={handleSearch}
+          role="menuitem"
+        >
+          {Icon.search}
+          <span>Search in Chat</span>
+        </button>
+
+        <button
+          className="chat-menu-item"
           onClick={handleMute}
           role="menuitem"
         >
           {muted ? Icon.unmute : Icon.mute}
           <span>{muted ? "Unmute" : "Mute"} Notifications</span>
         </button>
+
+        {otherUser?.id && (
+          <button
+            className="chat-menu-item chat-menu-danger"
+            onClick={handleBlock}
+            role="menuitem"
+          >
+            {Icon.block}
+            <span>Block User</span>
+          </button>
+        )}
 
         {isBuyer && (
           <button
@@ -210,6 +239,8 @@ function ChatHeader({
   onDeleteChat,
   onReport,
   isBuyer,
+  onSearch,
+  onBlock,
   onDeselectThread,
 }) {
   const isDesktop = useIsDesktop();
@@ -292,6 +323,8 @@ function ChatHeader({
           onDeleteChat={onDeleteChat}
           onReport={onReport}
           isBuyer={isBuyer}
+          onSearch={onSearch}
+          onBlock={onBlock}
         />
       )}
     </>

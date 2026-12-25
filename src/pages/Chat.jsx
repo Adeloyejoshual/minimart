@@ -62,6 +62,14 @@ const IMAGE_MAX_BYTES = 5 * 1024 * 1024;
 /* ═══════════════════════════════════════════════════════════════
    MESSAGE REDUCER
 ═══════════════════════════════════════════════════════════════ */
+/* ── Chat features: drafts + emoji ── */
+const draftKey = (threadId) => `chat_draft_${threadId}`;
+const EMOJIS = [
+  "😀","😂","😍","🥰","😎","😊","🙏","👍","👏","🔥",
+  "🎉","💯","😢","😮","🤔","😅","❤️","✅","❌","🛒",
+  "💰","📦","🚚","📍","👋","🙌","😉","🤝","⭐","💬",
+];
+
 function msgsReducer(state, action) {
   switch (action.type) {
 
@@ -254,6 +262,20 @@ export default function Chat({ user }) {
   const [showDeleteConfirm, setShowDeleteConfirm] = useState(false);
   const [showReportModal,   setShowReportModal]   = useState(false);
   const [deleteMsgTarget,   setDeleteMsgTarget]   = useState(null);
+
+  /* chat features */
+  const [showSearch,      setShowSearch]      = useState(false);
+  const [searchQuery,     setSearchQuery]     = useState("");
+  const [searchIdx,       setSearchIdx]       = useState(0);
+  const [showEmoji,       setShowEmoji]       = useState(false);
+  const [showJump,        setShowJump]        = useState(false);
+  const [forwardMsg,      setForwardMsg]      = useState(null);
+  const [forwardThreads,  setForwardThreads]  = useState(null);
+  const [forwardBusy,     setForwardBusy]     = useState(false);
+  const [showBlockConfirm, setShowBlockConfirm] = useState(false);
+  const [blocking,        setBlocking]        = useState(false);
+  const [toastMsg,        setToastMsg]        = useState("");
+  const bodyRef = useRef(null);
 
   /* ── Refs ── */
   const socketRef     = useRef(null);
@@ -600,8 +622,9 @@ export default function Chat({ user }) {
 
     dispatch({ type: "APPEND", payload: temp });
 
-    /* reset textarea */
+    /* reset textarea + clear saved draft */
     setNewMsg("");
+    try { localStorage.removeItem(draftKey(threadId)); } catch { /* storage unavailable */ }
     if (inputRef.current) {
       inputRef.current.style.height = "auto";
     }
@@ -898,6 +921,52 @@ export default function Chat({ user }) {
 
   const ctxMsg = useMemo(() => msgMap.get(ctxMsgId), [msgMap, ctxMsgId]);
 
+  /* ── Forward a text message to another chat ── */
+  const handleCtxForward = useCallback(() => {
+    if (ctxMsg) setForwardMsg(ctxMsg);
+  }, [ctxMsg]);
+
+  const closeForward = useCallback(() => {
+    setForwardMsg(null);
+    setForwardThreads(null);
+  }, []);
+
+  useEffect(() => {
+    if (!forwardMsg || forwardThreads) return;
+    let cancelled = false;
+    axios.get(`${API}/conversations`, { headers: authH() })
+      .then(({ data }) => {
+        const list = Array.isArray(data) ? data : data?.conversations || [];
+        if (!cancelled) {
+          setForwardThreads(
+            list.filter((t) => String(t.thread_id || t.id) !== String(threadId))
+          );
+        }
+      })
+      .catch(() => { if (!cancelled) setForwardThreads([]); });
+    return () => { cancelled = true; };
+  }, [forwardMsg, forwardThreads, threadId]);
+
+  const doForward = useCallback(async (thread) => {
+    if (!forwardMsg || forwardBusy) return;
+    setForwardBusy(true);
+    try {
+      await axios.post(`${API}/messages`, {
+        threadId:        thread.thread_id || thread.id,
+        senderId:        user?.id,
+        message:         forwardMsg.message,
+        messageType:     MESSAGE_TYPES.TEXT,
+        clientMessageId: `fwd_${Date.now()}_${Math.random().toString(36).slice(2, 8)}`,
+      }, { headers: authH(), timeout: SEND_TIMEOUT });
+      setToastMsg(`Forwarded to ${thread.other_user_name || "chat"}`);
+      closeForward();
+    } catch {
+      setToastMsg("Could not forward this message");
+    } finally {
+      setForwardBusy(false);
+    }
+  }, [forwardMsg, forwardBusy, user?.id, closeForward]);
+
   const handleCtxReply = useCallback(() => {
     if (ctxMsg) { setReplyTo(ctxMsg); inputRef.current?.focus(); }
   }, [ctxMsg]);
@@ -924,11 +993,110 @@ export default function Chat({ user }) {
   }, []);
 
   /* ── Input change with auto-resize ── */
+  const updateDraft = useCallback((value) => {
+    setNewMsg(value);
+    try {
+      if (value) localStorage.setItem(draftKey(threadId), value);
+      else       localStorage.removeItem(draftKey(threadId));
+    } catch { /* storage unavailable */ }
+  }, [threadId]);
+
   const handleInputChange = useCallback((e) => {
-    setNewMsg(e.target.value);
+    updateDraft(e.target.value);
     resizeTextarea(e.target);
     handleTyping();
-  }, [handleTyping]);
+  }, [handleTyping, updateDraft]);
+
+  /* restore the saved draft when a chat opens */
+  useEffect(() => {
+    let saved = "";
+    try { saved = localStorage.getItem(draftKey(threadId)) || ""; } catch { /* ignore */ }
+    setNewMsg(saved);
+  }, [threadId]);
+
+  /* ── Search in chat ── */
+  const searchHits = useMemo(() => {
+    const q = searchQuery.trim().toLowerCase();
+    if (!q) return [];
+    return messages
+      .filter((m) => !m._deleted && typeof m.message === "string" &&
+                     m.message.toLowerCase().includes(q))
+      .map((m) => m.id);
+  }, [searchQuery, messages]);
+
+  const flashMessage = useCallback((id) => {
+    const el = bodyRef.current?.querySelector(`[data-msg-id="${id}"]`);
+    if (!el) return;
+    el.scrollIntoView({ block: "center", behavior: "smooth" });
+    el.classList.add("chat-row--flash");
+    setTimeout(() => el.classList.remove("chat-row--flash"), 1400);
+  }, []);
+
+  /* jump to the current match whenever the query or position changes */
+  useEffect(() => {
+    if (showSearch && searchHits.length) {
+      flashMessage(searchHits[Math.min(searchIdx, searchHits.length - 1)]);
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [showSearch, searchQuery, searchIdx]);
+
+  const openSearch  = useCallback(() => { setShowSearch(true); setSearchQuery(""); setSearchIdx(0); }, []);
+  const closeSearch = useCallback(() => { setShowSearch(false); setSearchQuery(""); setSearchIdx(0); }, []);
+  const handleSearchChange = useCallback((e) => { setSearchQuery(e.target.value); setSearchIdx(0); }, []);
+  const stepSearch = useCallback((dir) => {
+    const n = searchHits.length;
+    if (!n) return;
+    setSearchIdx((i) => (i + dir + n) % n);
+  }, [searchHits.length]);
+
+  /* ── Jump to newest message ── */
+  const handleBodyScroll = useCallback((e) => {
+    const el = e.currentTarget;
+    setShowJump(el.scrollHeight - el.scrollTop - el.clientHeight > 300);
+  }, []);
+  const jumpToLatest = useCallback(() => {
+    bottomRef.current?.scrollIntoView({ behavior: "smooth" });
+  }, []);
+
+  /* ── Emoji ── */
+  const insertEmoji = useCallback((emoji) => {
+    const el  = inputRef.current;
+    const cur = newMsgRef.current;
+    const start = el?.selectionStart ?? cur.length;
+    const end   = el?.selectionEnd   ?? start;
+    updateDraft(cur.slice(0, start) + emoji + cur.slice(end));
+    requestAnimationFrame(() => {
+      el?.focus();
+      const pos = start + emoji.length;
+      el?.setSelectionRange(pos, pos);
+    });
+  }, [updateDraft]);
+
+  /* ── Block user ── */
+  const closeBlockConfirm = useCallback(() => setShowBlockConfirm(false), []);
+  const openBlockConfirm  = useCallback(() => setShowBlockConfirm(true), []);
+  const confirmBlock = useCallback(async () => {
+    if (!otherUser?.id || blocking) return;
+    setBlocking(true);
+    try {
+      await axios.post(`${API}/settings/blocked-users`,
+        { user_id: otherUser.id },
+        { headers: authH() });
+      setToastMsg(`${otherUser.name || "User"} blocked`);
+    } catch (err) {
+      setToastMsg(err.response?.data?.message || "Could not block this user");
+    } finally {
+      setBlocking(false);
+      setShowBlockConfirm(false);
+    }
+  }, [otherUser, blocking]);
+
+  /* toast auto-hide */
+  useEffect(() => {
+    if (!toastMsg) return;
+    const t = setTimeout(() => setToastMsg(""), 2400);
+    return () => clearTimeout(t);
+  }, [toastMsg]);
 
   const isMine = useCallback((m) => m.sender_id === user?.id, [user?.id]);
 
@@ -1016,7 +1184,36 @@ export default function Chat({ user }) {
         onDeleteChat={openDeleteConfirm}
         onReport={openReportModal}
         isBuyer={isBuyerUser}
+        onSearch={openSearch}
+        onBlock={openBlockConfirm}
       />
+
+      {showSearch && (
+        <div className="chat-search" role="search">
+          <input
+            className="chat-search__input"
+            type="search"
+            autoFocus
+            placeholder="Search in this chat"
+            value={searchQuery}
+            onChange={handleSearchChange}
+            aria-label="Search in this chat"
+          />
+          <span className="chat-search__count" aria-live="polite">
+            {searchQuery.trim()
+              ? searchHits.length
+                ? `${Math.min(searchIdx + 1, searchHits.length)} of ${searchHits.length}`
+                : "No results"
+              : ""}
+          </span>
+          <button className="chat-search__nav" onClick={() => stepSearch(-1)}
+            disabled={searchHits.length < 2} aria-label="Previous match">‹</button>
+          <button className="chat-search__nav" onClick={() => stepSearch(1)}
+            disabled={searchHits.length < 2} aria-label="Next match">›</button>
+          <button className="chat-search__close" onClick={closeSearch}
+            aria-label="Close search">{Icon.close}</button>
+        </div>
+      )}
 
       {muted && (
         <div className="mute-banner">
@@ -1026,7 +1223,7 @@ export default function Chat({ user }) {
       )}
 
       {/* ── Body ── */}
-      <main className="chat-body">
+      <main className="chat-body" ref={bodyRef} onScroll={handleBodyScroll}>
 
         {loading && (
           <div className="chat-center">
@@ -1050,6 +1247,19 @@ export default function Chat({ user }) {
             <p className="chat-empty-sub">
               Say hello or make an offer to start!
             </p>
+            {product && (
+              <div className="chat-empty-product">
+                {product.images?.[0] && (
+                  <img src={product.images[0]} alt="" />
+                )}
+                <div>
+                  <p className="chat-empty-product__title">{product.title}</p>
+                  <p className="chat-empty-product__price">
+                    {CURRENCY}{Number(product.price || 0).toLocaleString()}
+                  </p>
+                </div>
+              </div>
+            )}
           </div>
         )}
 
@@ -1088,6 +1298,11 @@ export default function Chat({ user }) {
         <div ref={bottomRef} />
       </main>
 
+      {showJump && (
+        <button className="chat-jump-btn" onClick={jumpToLatest}
+          aria-label="Jump to latest message">↓</button>
+      )}
+
       {/* ── Context Menu ── */}
       {ctxMsgId && ctxMsg && ctxPos && (
         <ContextMenu
@@ -1098,6 +1313,7 @@ export default function Chat({ user }) {
           onReply={handleCtxReply}
           onCopy={handleCtxCopy}
           onDelete={handleCtxDelete}
+          onForward={handleCtxForward}
         />
       )}
 
@@ -1168,6 +1384,17 @@ export default function Chat({ user }) {
         </div>
       )}
 
+      {showEmoji && (
+        <div className="chat-emoji-panel" role="group" aria-label="Emoji">
+          {EMOJIS.map((em) => (
+            <button key={em} type="button" className="chat-emoji-btn"
+              onClick={() => insertEmoji(em)} aria-label={`Insert ${em}`}>
+              {em}
+            </button>
+          ))}
+        </div>
+      )}
+
       {/* ── Footer ── */}
       <footer className="chat-footer">
 
@@ -1219,6 +1446,16 @@ export default function Chat({ user }) {
           aria-label="Attach"
         >
           {Icon.plus}
+        </button>
+
+        <button
+          type="button"
+          className="chat-emoji-toggle"
+          onClick={() => setShowEmoji((v) => !v)}
+          aria-label="Emoji"
+          aria-expanded={showEmoji}
+        >
+          😊
         </button>
 
         {/* ── Textarea — Enter = newline, tap Send to send ── */}
@@ -1296,6 +1533,53 @@ export default function Chat({ user }) {
           }}
           onCancel={closeDeleteConfirm}
         />
+      )}
+
+      {forwardMsg && (
+        <div className="cx-sheet-overlay" onClick={closeForward}>
+          <div className="cx-sheet" role="dialog" aria-label="Forward message"
+            onClick={(e) => e.stopPropagation()}>
+            <div className="cx-sheet__head">
+              <span>Forward to…</span>
+              <button className="cx-sheet__x" onClick={closeForward}
+                aria-label="Close">{Icon.close}</button>
+            </div>
+            <p className="cx-sheet__preview">{truncate(forwardMsg.message, 120)}</p>
+            {forwardThreads === null && (
+              <div className="chat-center"><div className="chat-spinner" /></div>
+            )}
+            {forwardThreads && forwardThreads.length === 0 && (
+              <p className="cx-sheet__empty">No other chats to forward to.</p>
+            )}
+            {forwardThreads && forwardThreads.map((t) => (
+              <button key={t.thread_id || t.id} className="cx-sheet__row"
+                disabled={forwardBusy} onClick={() => doForward(t)}>
+                <span className="cx-sheet__name">{t.other_user_name || "User"}</span>
+                <span className="cx-sheet__sub">{truncate(t.last_message || "", 60)}</span>
+              </button>
+            ))}
+          </div>
+        </div>
+      )}
+
+      {showBlockConfirm && (
+        <div className="cx-sheet-overlay" onClick={closeBlockConfirm}>
+          <div className="cx-confirm" role="alertdialog" aria-label="Block user"
+            onClick={(e) => e.stopPropagation()}>
+            <h3>Block {otherUser?.name || "this user"}?</h3>
+            <p>They won't be able to contact you.</p>
+            <div className="cx-confirm__actions">
+              <button className="cx-btn" onClick={closeBlockConfirm}
+                disabled={blocking}>Cancel</button>
+              <button className="cx-btn cx-btn--danger" onClick={confirmBlock}
+                disabled={blocking}>{blocking ? "Blocking…" : "Block"}</button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {toastMsg && (
+        <div className="chat-toast" role="status">{toastMsg}</div>
       )}
 
       {showReportModal && (

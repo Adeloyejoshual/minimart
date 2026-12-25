@@ -1,7 +1,7 @@
 import React, { useEffect, useRef, useCallback, memo } from "react";
 import { Icon } from "./icons";
 
-function ContextMenu({ msg, mine, pos, onClose, onReply, onCopy, onDelete }) {
+function ContextMenu({ msg, mine, pos, onClose, onReply, onCopy, onDelete, onForward }) {
   const menuRef = useRef(null);
 
   /* close on Escape */
@@ -29,6 +29,10 @@ function ContextMenu({ msg, mine, pos, onClose, onReply, onCopy, onDelete }) {
 
   const items = [
     { icon: Icon.reply, label: "Reply",  fn: onReply },
+    {
+      icon: Icon.forward, label: "Forward", fn: onForward,
+      hide: !onForward || !msg.message || !!msg._offerMeta || !!msg._deleted,
+    },
     {
       icon: Icon.copy, label: "Copy", fn: onCopy,
       hide: !!msg._offerMeta || !!msg._deleted || !msg.message,
