@@ -905,7 +905,7 @@ export default function NearbyPage({ user }) {
           <EmptyState
             gpsStatus={gpsStatus}
             manualLocation={manualLocation}
-            onBrowseAll={() => navigate("/")}
+            onBrowseAll={() => navigate("/p2p")}
             onOpenPicker={openPicker}
           />
         )}
@@ -948,7 +948,7 @@ export default function NearbyPage({ user }) {
                     <MapPinIcon size={13} /> Try another location
                   </button>
                   <button className="nb-feed-end-btn nb-feed-end-btn--ghost"
-                          onClick={() => navigate("/")}>
+                          onClick={() => navigate("/p2p")}>
                     Browse all <ChevronRightIcon size={13} />
                   </button>
                 </div>
