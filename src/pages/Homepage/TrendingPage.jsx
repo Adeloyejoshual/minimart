@@ -845,7 +845,7 @@ export default function TrendingPage({ user }) {
               </p>
               <button
                 className="elite-tr-feed-end-btn"
-                onClick={() => navigate("/browse")}
+                onClick={() => navigate("/p2p")}
               >
                 Browse all <Icon.ArrowRight size={14} />
               </button>
@@ -856,7 +856,7 @@ export default function TrendingPage({ user }) {
           <div className="tr-feed-end-wrap">
             <p className="tr-feed-end">You've seen all trending listings</p>
             <div className="tr-feed-end-actions">
-              <button className="tr-feed-end-btn" onClick={() => navigate("/browse")}>
+              <button className="tr-feed-end-btn" onClick={() => navigate("/p2p")}>
                 Browse all <Icon.ArrowRight size={13} />
               </button>
               <button
@@ -892,7 +892,7 @@ export default function TrendingPage({ user }) {
             sort={sort}
             onSortChange={(s) => { setSort(s); setPage(0); }}
             total={total}
-            onBack={() => navigate("/browse")}
+            onBack={() => navigate("/p2p")}
             onRefresh={handleRefresh}
           />
 
@@ -911,7 +911,7 @@ export default function TrendingPage({ user }) {
             {loading && <EliteTrendingSkeleton />}
 
             {!loading && !error && products.length === 0 && (
-              <EmptyState onBrowseAll={() => navigate("/browse")} elite />
+              <EmptyState onBrowseAll={() => navigate("/p2p")} elite />
             )}
 
             {!loading && products.length > 0 && <TrendingGrid elite />}
@@ -949,7 +949,7 @@ export default function TrendingPage({ user }) {
         {loading && <TrendingSkeleton />}
 
         {!loading && !error && products.length === 0 && (
-          <EmptyState onBrowseAll={() => navigate("/browse")} />
+          <EmptyState onBrowseAll={() => navigate("/p2p")} />
         )}
 
         {!loading && products.length > 0 && <TrendingGrid />}
