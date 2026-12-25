@@ -377,7 +377,7 @@ function useDerived({
   const filteredOrders = useMemo(() => {
     const q = orderQ.toLowerCase();
     return orders.filter((o) =>
-      `${o.id ?? ""} ${o.buyer_name ?? ""} ${o.status ?? ""}`
+      `${o.id ?? ""} ${o.tracking_id ?? ""} ${o.parent_tracking_id ?? ""} ${o.buyer_name ?? ""} ${o.buyer_email ?? ""} ${o.seller_name ?? ""} ${o.status ?? ""}`
         .toLowerCase().includes(q),
     );
   }, [orders, orderQ]);
@@ -469,6 +469,26 @@ function useActions(api, reload) {
     deliverOrder: (id) => run(`do-${id}`, async () => {
       await api.post(`/delivery/${id}/delivered`, {});
       toast.success("Order marked as delivered. Buyer has 48 hours to confirm receipt.");
+      await reload.orders();
+    }),
+
+    /* Bulk: ship / deliver / cancel many seller sub-orders in one call */
+    bulkOrders: (ids, action, busyKey = "bulk") => run(busyKey, async () => {
+      const { data } = await api.post("/orders/bulk", { ids, action });
+      const summary  = data?.data;
+      const failed   = summary?.failed?.length ?? 0;
+      const skipped  = summary?.skipped?.length ?? 0;
+      const message  = data?.message || "Bulk update finished";
+
+      if (failed) {
+        const first = summary.failed[0];
+        toast.error(`${message}${first?.reason ? ` — ${first.reason}` : ""}`, { duration: 7000 });
+      } else if (skipped && !(summary?.updated?.length)) {
+        const first = summary.skipped[0];
+        toast(`${message}${first?.reason ? ` — ${first.reason}` : ""}`, { icon: "ℹ️", duration: 6000 });
+      } else {
+        toast.success(message);
+      }
       await reload.orders();
     }),
 
@@ -673,6 +693,7 @@ export default function AdminDashboard() {
         setOrderQ={setOrderQ}
         cancelOrder={actions.cancelOrder}
         deliverOrder={actions.deliverOrder}
+        bulkOrders={actions.bulkOrders}
         busy={actions.busy}
         reloadOrders={data.reload.orders}
         confirm={confirm}

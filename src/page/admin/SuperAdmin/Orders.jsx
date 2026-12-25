@@ -1,11 +1,112 @@
-import { useEffect, useState } from "react";
+import { useEffect, useMemo, useState } from "react";
 import { fmtN, fmtDate } from "../adminlayout/helpers";
 import { Pill, Card, Rfr, Srch } from "../adminlayout/atoms";
 
 const CANCELLABLE = ["pending", "confirmed", "processing"];
 const DELIVERABLE = ["shipped", "out_for_delivery"];
+/* statuses a bulk "Ship all" / "Deliver all" can still advance */
+const SHIPPABLE_BULK   = ["pending", "confirmed", "processing"];
+const DELIVERABLE_BULK = ["pending", "confirmed", "processing", "shipped", "out_for_delivery"];
 
-function OrderRow({ order, busy, confirm, cancelOrder, deliverOrder, openOrder }) {
+const BULK_LABEL = {
+  shipped  : { verb: "Ship",    past: "shipped",   cls: "b-blue"  },
+  delivered: { verb: "Deliver", past: "delivered", cls: "b-green" },
+  cancelled: { verb: "Cancel",  past: "cancelled", cls: "b-red"   },
+};
+
+/* ── Bulk-action buttons (used by group header + selection bar) ── */
+function BulkButtons({ orders, busyKey, busy, confirm, bulkOrders, label }) {
+  const ids = (list) => list.map((o) => o.id);
+  const shippable   = orders.filter((o) => SHIPPABLE_BULK.includes(o.status));
+  const deliverable = orders.filter((o) => DELIVERABLE_BULK.includes(o.status));
+  const cancellable = orders.filter((o) => CANCELLABLE.includes(o.status));
+  const working     = typeof busy === "string" && busy.startsWith(busyKey);
+
+  const ask = (action, list) => (event) => {
+    event.stopPropagation();
+    const { verb, past } = BULK_LABEL[action];
+    const n = list.length;
+    confirm({
+      title : `${verb} ${n} ${n === 1 ? "sub-order" : "sub-orders"}?`,
+      body  : action === "cancelled"
+        ? `Cancel ${n} ${n === 1 ? "sub-order" : "sub-orders"} ${label}? This cannot be undone.`
+        : `Mark ${n} ${n === 1 ? "sub-order" : "sub-orders"} ${label} as ${past}? `
+          + (action === "delivered"
+              ? "Any still pending or processing will be fast-forwarded through shipped. Buyers get 48 hours to confirm receipt."
+              : "Any still pending or confirmed will be fast-forwarded through processing."),
+      danger : action === "cancelled",
+      confirm: `${verb} ${n}`,
+      action : () => bulkOrders(ids(list), action, busyKey),
+    });
+  };
+
+  if (!shippable.length && !deliverable.length && !cancellable.length) return null;
+
+  return (
+    <div style={{ display: "inline-flex", gap: 6, flexWrap: "wrap" }} onClick={(e) => e.stopPropagation()}>
+      {shippable.length > 0 && (
+        <button type="button" className="btn b-blue" disabled={working} onClick={ask("shipped", shippable)}>
+          {working ? "Working…" : `Ship all (${shippable.length})`}
+        </button>
+      )}
+      {deliverable.length > 0 && (
+        <button type="button" className="btn b-green" disabled={working} onClick={ask("delivered", deliverable)}>
+          {working ? "Working…" : `Deliver all (${deliverable.length})`}
+        </button>
+      )}
+      {cancellable.length > 0 && (
+        <button type="button" className="btn b-red" disabled={working} onClick={ask("cancelled", cancellable)}>
+          {working ? "Working…" : `Cancel all (${cancellable.length})`}
+        </button>
+      )}
+    </div>
+  );
+}
+
+/* ── Parent-order header row ── */
+function GroupRow({ group, busy, confirm, bulkOrders, allChecked, someChecked, onToggleAll }) {
+  const { key, parentTracking, buyer, orders, groupStatus, total } = group;
+  const sellers = new Set(orders.map((o) => o.seller_name || o.id)).size;
+  const multi   = orders.length > 1;
+
+  return (
+    <tr style={{ background: "var(--raised, rgba(79,140,255,.05))" }}>
+      <td onClick={(e) => e.stopPropagation()}>
+        <input
+          type="checkbox"
+          checked={allChecked}
+          ref={(el) => { if (el) el.indeterminate = !allChecked && someChecked; }}
+          onChange={onToggleAll}
+          aria-label={`Select all sub-orders in order ${parentTracking}`}
+        />
+      </td>
+      <td colSpan={5} style={{ fontWeight: 700 }}>
+        <span className="mono" style={{ color: "var(--accent)" }}>#{parentTracking}</span>
+        <span className="dim" style={{ fontWeight: 400, marginLeft: 8 }}>{buyer}</span>
+        <span className="dim" style={{ fontWeight: 400, marginLeft: 8, fontSize: ".7rem" }}>
+          · {orders.length} {orders.length === 1 ? "sub-order" : "sub-orders"}
+          {multi && ` from ${sellers} ${sellers === 1 ? "seller" : "sellers"}`}
+          {" · "}<span className="mono" style={{ color: "var(--green)" }}>{fmtN(total)}</span>
+        </span>
+        <span style={{ marginLeft: 10 }}><Pill s={groupStatus} /></span>
+      </td>
+      <td>
+        {multi ? (
+          <BulkButtons
+            orders={orders}
+            busyKey={`bg-${key}`}
+            busy={busy}
+            confirm={confirm}
+            bulkOrders={bulkOrders}
+            label={`in order #${parentTracking}`}
+          />
+        ) : <span className="dim" style={{ fontSize: ".68rem" }}>—</span>}
+      </td>
+    </tr>
+  );
+}
+
+function OrderRow({ order, busy, confirm, cancelOrder, deliverOrder, openOrder, checked, onToggle }) {
   const label = order.tracking_id || String(order.id).slice(0, 8);
   const cancelling = busy === `co-${order.id}`;
   const delivering = busy === `do-${order.id}`;
@@ -45,8 +146,16 @@ function OrderRow({ order, busy, confirm, cancelOrder, deliverOrder, openOrder }
       aria-label={`View order ${label}`}
       style={{ cursor: "pointer" }}
     >
-      <td className="mono" style={{ fontSize: ".7rem", color: "var(--accent)" }}>#{label}</td>
-      <td style={{ fontWeight: 600 }}>{order.buyer_name || order.buyer_email || order.user || "—"}</td>
+      <td onClick={(e) => e.stopPropagation()}>
+        <input
+          type="checkbox"
+          checked={checked}
+          onChange={onToggle}
+          aria-label={`Select sub-order ${label}`}
+        />
+      </td>
+      <td className="mono" style={{ fontSize: ".7rem", color: "var(--accent)", paddingLeft: 22 }}>↳ #{label}</td>
+      <td style={{ fontWeight: 600 }}>{order.seller_name || "—"}</td>
       <td className="dim">{order.item_count ?? 0} {order.item_count === 1 ? "item" : "items"}</td>
       <td className="mono" style={{ color: "var(--green)" }}>{fmtN(order.total)}</td>
       <td><Pill s={order.status} /></td>
@@ -340,9 +449,65 @@ function OrderDetails({ order, onClose, api, reloadOrders, cancelOrder, confirm 
 
 export default function Orders({
   filteredOrders = [], orderQ, setOrderQ,
-  cancelOrder, deliverOrder, busy, reloadOrders, confirm, api,
+  cancelOrder, deliverOrder, bulkOrders, busy, reloadOrders, confirm, api,
 }) {
   const [selectedOrder, setSelectedOrder] = useState(null);
+  const [selected, setSelected] = useState(() => new Set());
+
+  /* Group sub-orders under their parent order (order_group) */
+  const groups = useMemo(() => {
+    const map = new Map();
+    for (const o of filteredOrders) {
+      const key = o.order_group_id || `solo-${o.id}`;
+      if (!map.has(key)) {
+        map.set(key, {
+          key,
+          parentTracking: o.parent_tracking_id || o.tracking_id || String(o.id).slice(0, 8),
+          buyer : o.buyer_name || o.buyer_email || "—",
+          orders: [],
+          groupStatus: o.group_status,
+          total : 0,
+        });
+      }
+      const g = map.get(key);
+      g.orders.push(o);
+      g.total += Number(o.total) || 0;
+    }
+    for (const g of map.values()) {
+      if (!g.groupStatus) g.groupStatus = g.orders.length === 1 ? g.orders[0].status : "pending";
+    }
+    return [...map.values()];
+  }, [filteredOrders]);
+
+  /* Drop selections that are no longer in the list (after reload / filter) */
+  useEffect(() => {
+    setSelected((prev) => {
+      const visible = new Set(filteredOrders.map((o) => o.id));
+      const next = new Set([...prev].filter((id) => visible.has(id)));
+      return next.size === prev.size ? prev : next;
+    });
+  }, [filteredOrders]);
+
+  const toggle = (id) => setSelected((prev) => {
+    const next = new Set(prev);
+    next.has(id) ? next.delete(id) : next.add(id);
+    return next;
+  });
+
+  const toggleMany = (ids, on) => setSelected((prev) => {
+    const next = new Set(prev);
+    ids.forEach((id) => (on ? next.add(id) : next.delete(id)));
+    return next;
+  });
+
+  const allIds       = filteredOrders.map((o) => o.id);
+  const allSelected  = allIds.length > 0 && allIds.every((id) => selected.has(id));
+  const selectedList = filteredOrders.filter((o) => selected.has(o.id));
+
+  const runBulk = async (ids, action, busyKey) => {
+    await bulkOrders(ids, action, busyKey);
+    setSelected(new Set());
+  };
 
   return (
     <>
@@ -351,39 +516,90 @@ export default function Orders({
           <h1>
             Orders{" "}
             <span style={{ color: "var(--muted)", fontWeight: 400, fontSize: "1rem" }}>
-              ({filteredOrders.length})
+              ({groups.length} {groups.length === 1 ? "order" : "orders"} · {filteredOrders.length} sub-orders)
             </span>
           </h1>
         </div>
         <div className="ph-right">
-          <Srch value={orderQ} onChange={setOrderQ} placeholder="Search order or buyer…" />
+          <Srch value={orderQ} onChange={setOrderQ} placeholder="Search order, buyer, seller…" />
           <Rfr onClick={reloadOrders} />
         </div>
       </div>
+
+      {selectedList.length > 0 && (
+        <div
+          style={{
+            display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap",
+            padding: "10px 14px", marginBottom: 12, borderRadius: 10,
+            background: "rgba(79,140,255,.10)", border: "1px solid rgba(79,140,255,.25)",
+          }}
+        >
+          <strong style={{ fontSize: ".8rem" }}>
+            {selectedList.length} selected
+          </strong>
+          <BulkButtons
+            orders={selectedList}
+            busyKey="bsel"
+            busy={busy}
+            confirm={confirm}
+            bulkOrders={runBulk}
+            label="you selected"
+          />
+          <button type="button" className="btn b-ghost" onClick={() => setSelected(new Set())}>
+            Clear
+          </button>
+        </div>
+      )}
 
       <Card>
         <div className="tw">
           <table>
             <thead>
               <tr>
-                <th>Order ID</th><th>Buyer</th><th>Items</th>
+                <th style={{ width: 28 }}>
+                  <input
+                    type="checkbox"
+                    checked={allSelected}
+                    onChange={() => toggleMany(allIds, !allSelected)}
+                    aria-label="Select all sub-orders"
+                  />
+                </th>
+                <th>Order ID</th><th>Seller</th><th>Items</th>
                 <th>Total</th><th>Status</th><th>Date</th><th>Action</th>
               </tr>
             </thead>
             <tbody>
-              {filteredOrders.map((order) => (
-                <OrderRow
-                  key={order.id}
-                  order={order}
-                  busy={busy}
-                  confirm={confirm}
-                  cancelOrder={cancelOrder}
-                  deliverOrder={deliverOrder}
-                  openOrder={setSelectedOrder}
-                />
-              ))}
+              {groups.map((group) => {
+                const ids = group.orders.map((o) => o.id);
+                const checkedCount = ids.filter((id) => selected.has(id)).length;
+                return [
+                  <GroupRow
+                    key={`g-${group.key}`}
+                    group={group}
+                    busy={busy}
+                    confirm={confirm}
+                    bulkOrders={runBulk}
+                    allChecked={checkedCount === ids.length}
+                    someChecked={checkedCount > 0}
+                    onToggleAll={() => toggleMany(ids, checkedCount !== ids.length)}
+                  />,
+                  ...group.orders.map((order) => (
+                    <OrderRow
+                      key={order.id}
+                      order={order}
+                      busy={busy}
+                      confirm={confirm}
+                      cancelOrder={cancelOrder}
+                      deliverOrder={deliverOrder}
+                      openOrder={setSelectedOrder}
+                      checked={selected.has(order.id)}
+                      onToggle={() => toggle(order.id)}
+                    />
+                  )),
+                ];
+              })}
               {!filteredOrders.length && (
-                <tr><td colSpan={7} className="empty">No orders found</td></tr>
+                <tr><td colSpan={8} className="empty">No orders found</td></tr>
               )}
             </tbody>
           </table>
