@@ -9,7 +9,7 @@ import Footer from '../components/Footer';
 import BottomNav from '../components/BottomNav';
 import AuthLoader from '../components/AuthLoader';
 import MarketHamburgerMenu from '../components/market/MarketHamburgerMenu';
-import { ArrowRight, Shield, ShoppingBag, Truck, CheckCircle2 } from 'lucide-react';
+import { Shield, ShoppingBag, Truck, CheckCircle2 } from 'lucide-react';
 import {
   formatPrice,
   calcDiscountPct,
@@ -967,16 +967,7 @@ export default function HomePageMobile({ user }) {
         )}
       </div>
 
-      {/* ─── SELLER CTA + TRUST STRIP (premium page ending) ─── */}
-      <section className="mm-cta">
-        <span className="mm-cta__badge">SELL ON LOEMART MARKET</span>
-        <h3>Selling something? Reach thousands of buyers across Lagos.</h3>
-        <p>List in minutes — get paid safely with escrow.</p>
-        <button type="button" className="mm-cta__btn" onClick={() => navigate('/minimart/add')}>
-          Start selling <ArrowRight size={16} />
-        </button>
-      </section>
-
+      {/* ─── TRUST STRIP (premium page ending) ─── */}
       <div className="mm-trust">
         <div className="mm-trust__item">
           <Shield size={16} />
