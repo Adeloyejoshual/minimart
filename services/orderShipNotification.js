@@ -13,6 +13,7 @@
  */
 
 import { pool } from "../config/db.js";
+import { deliverEmail } from "./emailDelivery.js";
 
 /* ═══════════════════════════════════════════════════════════════
    CONFIG  (mirrors checkoutNotificationService.js)
@@ -20,7 +21,6 @@ import { pool } from "../config/db.js";
 const BRAND   = process.env.EMAIL_BRAND   || "Loemart";
 const APP_URL = process.env.APP_URL       || "https://www.loemart.com";
 const SUPPORT = process.env.EMAIL_SUPPORT || "support@loemart.com";
-const FROM    = process.env.EMAIL_FROM    || "Loemart <no-reply@loemart.com>";
 
 const COLOR = {
   orange   : "#F68B1E",
@@ -344,55 +344,8 @@ const itemsTable = (items) => {
    RESEND SENDER
    Mirrors the fallback in checkoutNotificationService.js exactly.
 ═══════════════════════════════════════════════════════════════ */
-async function sendEmail({ to, subject, html, text }) {
-  if (!to) {
-    console.warn("[orderShipNotification] sendEmail called with no recipient");
-    return null;
-  }
-
-  /* Try base notificationService first */
-  try {
-    const base = await import("./notificationService.js");
-    if (typeof base?.sendEmail === "function") {
-      return await base.sendEmail({ to, subject, html, text });
-    }
-  } catch {
-    /* base service not available — fall through to direct Resend */
-  }
-
-  /* Direct Resend */
-  try {
-    const { Resend } = await import("resend");
-    const key = process.env.RESEND_API_KEY;
-    if (!key) {
-      console.warn("[orderShipNotification] RESEND_API_KEY not set — skipping email");
-      return null;
-    }
-
-    const resend = new Resend(key);
-    const plainText = text
-      ?? html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-
-    const { data, error } = await resend.emails.send({
-      from   : FROM,
-      to,
-      subject,
-      html,
-      text   : plainText,
-    });
-
-    if (error) {
-      console.warn(`[orderShipNotification] Resend error → ${to}:`, error);
-      return null;
-    }
-
-    console.log(`[orderShipNotification] ✅ Email sent → ${to} | id: ${data?.id}`);
-    return data;
-
-  } catch (err) {
-    console.warn(`[orderShipNotification] Email failed → ${to}:`, err.message);
-    return null;
-  }
+async function sendEmail({ to, subject, html, text, tag = "shipped" }) {
+  return deliverEmail({ to, subject, html, text, tag: `[shipped:${tag}]` });
 }
 
 /* ═══════════════════════════════════════════════════════════════
@@ -451,9 +404,9 @@ async function fetchShipmentData(orderId) {
        se.net_amount
 
      FROM public.orders o
-     JOIN public.order_groups          og ON og.id = o.order_group_id
-     JOIN market.users                 u  ON u.id  = og.user_id
-     JOIN market.users                 s  ON s.id  = o.seller_id
+     LEFT JOIN public.order_groups     og ON og.id = o.order_group_id
+     LEFT JOIN market.users            u  ON u.id  = og.user_id
+     LEFT JOIN market.users            s  ON s.id  = o.seller_id
      LEFT JOIN public.user_addresses   a  ON a.id  = og.address_id
      LEFT JOIN public.seller_earnings  se ON se.order_id = o.id
      WHERE o.id = $1`,
@@ -673,12 +626,14 @@ export async function sendShipmentNotifications({
     ]);
     if (!d) {
       console.warn(`[orderShipNotification] No data for orderId=${orderId}`);
-      return;
+      return { orderId, ok: false, error: "order not found", emails: null };
     }
   } catch (err) {
     console.error("[orderShipNotification] DB fetch failed:", err.message);
-    return;
+    return { orderId, ok: false, error: `could not load order: ${err.message}`, emails: null };
   }
+
+  const emails = { buyer: null, seller: null, dispatch: null };
 
   /* ── 2. Build URLs ── */
   const origin         = process.env.CLIENT_ORIGIN
@@ -694,26 +649,24 @@ export async function sendShipmentNotifications({
   const jobs = [];
 
   /* EMAIL → Buyer */
-  if (d.buyer_email) {
+  {
     const { subject, html } = buildBuyerShippedEmail({
       d, items, orderUrl: buyerOrderUrl, shippedAt,
     });
     jobs.push(
-      sendEmail({ to: d.buyer_email, subject, html })
-        .then(() => console.log(`[orderShipNotification] ✓ Buyer email → ${d.buyer_email}`))
-        .catch((err) => console.warn("[orderShipNotification] Buyer email failed:", err.message))
+      sendEmail({ to: d.buyer_email, subject, html, tag: "buyer" })
+        .then((r) => { emails.buyer = r; })
     );
   }
 
   /* EMAIL → Seller */
-  if (d.seller_email) {
+  {
     const { subject, html } = buildSellerShippedEmail({
       d, items, dashboardUrl: sellerDashUrl, shippedAt,
     });
     jobs.push(
-      sendEmail({ to: d.seller_email, subject, html })
-        .then(() => console.log(`[orderShipNotification] ✓ Seller email → ${d.seller_email}`))
-        .catch((err) => console.warn("[orderShipNotification] Seller email failed:", err.message))
+      sendEmail({ to: d.seller_email, subject, html, tag: "seller" })
+        .then((r) => { emails.seller = r; })
     );
   }
 
@@ -723,9 +676,8 @@ export async function sendShipmentNotifications({
       d, items, adminUrl: adminDashUrl, shippedAt,
     });
     jobs.push(
-      sendEmail({ to: dispatchEmail, subject, html })
-        .then(() => console.log(`[orderShipNotification] ✓ Dispatch alert → ${dispatchEmail}`))
-        .catch((err) => console.warn("[orderShipNotification] Dispatch email failed:", err.message))
+      sendEmail({ to: dispatchEmail, subject, html, tag: "dispatch" })
+        .then((r) => { emails.dispatch = r; })
     );
   }
 
@@ -771,12 +723,20 @@ export async function sendShipmentNotifications({
     );
   }
 
-  const results = await Promise.allSettled(jobs);
-  const ok      = results.filter((r) => r.status === "fulfilled").length;
-  const fail    = results.filter((r) => r.status === "rejected").length;
+  await Promise.allSettled(jobs);
 
+  const sentTo = Object.entries(emails).filter(([, r]) => r?.ok).map(([k, r]) => `${k}:${r.to}`);
+  const failed = Object.entries(emails).filter(([, r]) => r && !r.ok && !r.skipped).map(([k, r]) => `${k}:${r.error}`);
   console.log(
     `[orderShipNotification] ✅ Done for ${d.tracking_id}`,
-    `| ${ok} ok | ${fail} failed`
+    `| sent=[${sentTo.join(", ")}]`,
+    failed.length ? `| FAILED=[${failed.join("; ")}]` : ""
   );
+
+  return {
+    orderId,
+    trackingId: d.tracking_id,
+    ok        : !failed.length,
+    emails,
+  };
 }

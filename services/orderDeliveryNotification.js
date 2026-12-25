@@ -12,6 +12,7 @@
  */
 
 import { pool } from "../config/db.js";
+import { deliverEmail } from "./emailDelivery.js";
 
 /* ═══════════════════════════════════════════════════════════════
    CONFIG
@@ -19,7 +20,6 @@ import { pool } from "../config/db.js";
 const BRAND   = process.env.EMAIL_BRAND   || "Loemart";
 const APP_URL = process.env.APP_URL       || "https://www.loemart.com";
 const SUPPORT = process.env.EMAIL_SUPPORT || "support@loemart.com";
-const FROM    = process.env.EMAIL_FROM    || "Loemart <no-reply@loemart.com>";
 
 const COLOR = {
   orange    : "#F68B1E",
@@ -343,46 +343,8 @@ const itemsTable = (items) => {
 /* ═══════════════════════════════════════════════════════════════
    RESEND SENDER  (same pattern as checkoutNotificationService.js)
 ═══════════════════════════════════════════════════════════════ */
-async function sendEmail({ to, subject, html, text }) {
-  if (!to) return null;
-
-  /* Try base notificationService.sendEmail first */
-  try {
-    const base = await import("./notificationService.js");
-    if (typeof base?.sendEmail === "function") {
-      return await base.sendEmail({ to, subject, html, text });
-    }
-  } catch { /* fall through */ }
-
-  /* Direct Resend */
-  try {
-    const { Resend } = await import("resend");
-    const key = process.env.RESEND_API_KEY;
-    if (!key) {
-      console.warn("[deliveryNotification] RESEND_API_KEY not set — skipping");
-      return null;
-    }
-
-    const resend    = new Resend(key);
-    const plainText = text
-      ?? html.replace(/<[^>]+>/g, " ").replace(/\s+/g, " ").trim();
-
-    const { data, error } = await resend.emails.send({
-      from: FROM, to, subject, html, text: plainText,
-    });
-
-    if (error) {
-      console.warn(`[deliveryNotification] Resend error → ${to}:`, error);
-      return null;
-    }
-
-    console.log(`[deliveryNotification] ✅ Email sent → ${to} | id: ${data?.id}`);
-    return data;
-
-  } catch (err) {
-    console.warn(`[deliveryNotification] Email failed → ${to}:`, err.message);
-    return null;
-  }
+async function sendEmail({ to, subject, html, text, tag = "email" }) {
+  return deliverEmail({ to, subject, html, text, tag: `[delivery:${tag}]` });
 }
 
 async function createInAppNotification({ userId, type, title, message, link, meta }) {
@@ -439,9 +401,9 @@ async function fetchDeliveryData(orderId) {
        dc.auto_confirm_at
 
      FROM public.orders o
-     JOIN public.order_groups              og ON og.id   = o.order_group_id
-     JOIN market.users                     u  ON u.id    = og.user_id
-     JOIN market.users                     s  ON s.id    = o.seller_id
+     LEFT JOIN public.order_groups         og ON og.id   = o.order_group_id
+     LEFT JOIN market.users                u  ON u.id    = og.user_id
+     LEFT JOIN market.users                s  ON s.id    = o.seller_id
      LEFT JOIN public.user_addresses       a  ON a.id    = og.address_id
      LEFT JOIN public.seller_earnings      se ON se.order_id = o.id
      LEFT JOIN public.order_dispatches     d  ON d.order_id  = o.id
@@ -602,20 +564,21 @@ export async function sendDeliveredNotifications({ orderId, orderGroupId }) {
       fetchDeliveryData(orderId),
       fetchItems(orderId),
     ]);
-    if (!d) return;
+    if (!d) return { orderId, ok: false, error: "order not found", emails: null };
   } catch (err) {
     console.error("[deliveryNotification] delivered fetch failed:", err.message);
-    return;
+    return { orderId, ok: false, error: `could not load order: ${err.message}`, emails: null };
   }
 
   const { buyerOrderUrl, sellerDashUrl } = buildUrls(d, orderGroupId, orderId);
   const track      = esc(d.tracking_id);
   const autoDate   = d.auto_confirm_at ? fmtDateOnly(d.auto_confirm_at) : "48 hours from now";
 
-  const jobs = [];
+  const jobs   = [];
+  const emails = { buyer: null, seller: null };
 
   /* ── EMAIL → Buyer ── */
-  if (d.buyer_email) {
+  {
     const html = layout({
       title     : "Order Delivered!",
       preheader : `Your order ${d.tracking_id} has been delivered. Please confirm receipt.`,
@@ -656,14 +619,13 @@ export async function sendDeliveredNotifications({ orderId, orderGroupId }) {
         to     : d.buyer_email,
         subject: `📦 Order ${d.tracking_id} delivered — please confirm receipt`,
         html,
-      }).then(() =>
-        console.log(`[deliveryNotification] ✓ Delivered email → buyer ${d.buyer_email}`)
-      )
+        tag    : "buyer",
+      }).then((r) => { emails.buyer = r; })
     );
   }
 
   /* ── EMAIL → Seller ── */
-  if (d.seller_email) {
+  {
     const html = layout({
       title    : "Delivery Successful!",
       preheader: `Shipment ${d.tracking_id} has been delivered. Waiting for buyer confirmation.`,
@@ -698,9 +660,8 @@ export async function sendDeliveredNotifications({ orderId, orderGroupId }) {
         to     : d.seller_email,
         subject: `🎉 Delivery successful — ${d.tracking_id} | Earnings pending`,
         html,
-      }).then(() =>
-        console.log(`[deliveryNotification] ✓ Delivered email → seller ${d.seller_email}`)
-      )
+        tag    : "seller",
+      }).then((r) => { emails.seller = r; })
     );
   }
 
@@ -746,7 +707,21 @@ export async function sendDeliveredNotifications({ orderId, orderGroupId }) {
   }
 
   await Promise.allSettled(jobs);
-  console.log(`[deliveryNotification] ✅ Delivered notifications done for ${d.tracking_id}`);
+
+  const sentTo = Object.entries(emails).filter(([, r]) => r?.ok).map(([k, r]) => `${k}:${r.to}`);
+  const failed = Object.entries(emails).filter(([, r]) => r && !r.ok && !r.skipped).map(([k, r]) => `${k}:${r.error}`);
+  console.log(
+    `[deliveryNotification] ✅ Delivered notifications done for ${d.tracking_id}`,
+    `| sent=[${sentTo.join(", ")}]`,
+    failed.length ? `| FAILED=[${failed.join("; ")}]` : ""
+  );
+
+  return {
+    orderId,
+    trackingId: d.tracking_id,
+    ok        : !failed.length,
+    emails,
+  };
 }
 
 /* ═══════════════════════════════════════════════════════════════

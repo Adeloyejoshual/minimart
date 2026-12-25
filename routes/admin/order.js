@@ -5,6 +5,11 @@ import { verifyAdmin } from "./middleware.js";
 import { sendShipmentNotifications } from "../../services/orderShipNotification.js";
 import { syncShippedOrderToDelivery } from "../../services/deliveryIntegration.js";
 import { bulkAdvance, BULK_ACTIONS } from "../../services/adminOrderTransitions.js";
+import { withTimeout, summarizeEmails } from "../../services/emailDelivery.js";
+
+/* How long a request waits for notification emails before responding.
+   Emails keep sending in the background if this elapses. */
+const NOTIFY_WAIT_MS = 12_000;
 
 const router = express.Router();
 router.use(verifyAdmin);
@@ -96,6 +101,15 @@ router.post("/bulk", async (req, res) => {
     const parts = [`${summary.updated.length} marked ${label}`];
     if (summary.skipped.length) parts.push(`${summary.skipped.length} skipped`);
     if (summary.failed.length)  parts.push(`${summary.failed.length} failed`);
+
+    /* Email outcome across all updated sub-orders */
+    const emailResults = summary.updated.flatMap((r) => Object.values(r.notifications?.emails ?? {})).filter(Boolean);
+    const emailsSent   = emailResults.filter((r) => r.ok).length;
+    const emailsFailed = emailResults.filter((r) => !r.ok && !r.skipped);
+    const emailsPending= summary.updated.filter((r) => r.notifications?.pending).length;
+    if (emailsSent)          parts.push(`${emailsSent} email${emailsSent === 1 ? "" : "s"} sent`);
+    if (emailsFailed.length) parts.push(`${emailsFailed.length} email${emailsFailed.length === 1 ? "" : "s"} FAILED (${emailsFailed[0].error})`);
+    if (emailsPending)       parts.push(`${emailsPending} still sending`);
 
     return res.status(summary.failed.length && !summary.updated.length ? 500 : 200).json({
       success: summary.failed.length === 0,
@@ -270,24 +284,35 @@ router.patch("/:id/status", async (req, res) => {
     await client.query("COMMIT");
     committed = true;
 
+    let notifications = null;
     if (status === "shipped") {
       try {
         await syncShippedOrderToDelivery(order.id);
       } catch (err) {
         console.warn("[admin/orders] shipment delivery sync deferred:", err.message);
       }
-      sendShipmentNotifications({
-        orderId: order.id,
-        orderGroupId: order.order_group_id,
-        sellerId: order.seller_id,
-        shippedAt: updated.updated_at ?? new Date(),
-      }).catch((err) => console.warn("[admin/orders] shipment notification failed:", err.message));
+      notifications = await withTimeout(
+        sendShipmentNotifications({
+          orderId: order.id,
+          orderGroupId: order.order_group_id,
+          sellerId: order.seller_id,
+          shippedAt: updated.updated_at ?? new Date(),
+        }).catch((err) => ({ ok: false, error: err.message, emails: null })),
+        NOTIFY_WAIT_MS,
+        { ok: false, pending: true, emails: null }
+      );
     }
 
+    const base = `Order status updated to ${status.replaceAll("_", " ")}`;
     return res.json({
       success: true,
-      message: `Order status updated to ${status.replaceAll("_", " ")}`,
-      data: { orderId: updated.id, status: updated.status, groupStatus: nextGroupStatus },
+      message: notifications ? `${base}. ${summarizeEmails(notifications)}` : base,
+      data: {
+        orderId: updated.id,
+        status: updated.status,
+        groupStatus: nextGroupStatus,
+        notifications,
+      },
     });
   } catch (err) {
     if (!committed) await client.query("ROLLBACK").catch(() => {});

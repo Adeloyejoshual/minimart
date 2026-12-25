@@ -467,8 +467,11 @@ function useActions(api, reload) {
     }),
 
     deliverOrder: (id) => run(`do-${id}`, async () => {
-      await api.post(`/delivery/${id}/delivered`, {});
-      toast.success("Order marked as delivered. Buyer has 48 hours to confirm receipt.");
+      const { data } = await api.post(`/delivery/${id}/delivered`, {});
+      const n = data?.data?.notifications;
+      const message = data?.message || "Order marked as delivered. Buyer has 48 hours to confirm receipt.";
+      if (n && !n.ok && !n.pending) toast(message, { icon: "⚠️", duration: 9000 });
+      else toast.success(message, { duration: 7000 });
       await reload.orders();
     }),
 
@@ -487,7 +490,7 @@ function useActions(api, reload) {
         const first = summary.skipped[0];
         toast(`${message}${first?.reason ? ` — ${first.reason}` : ""}`, { icon: "ℹ️", duration: 6000 });
       } else {
-        toast.success(message);
+        toast.success(message, { duration: 7000 });
       }
       await reload.orders();
     }),

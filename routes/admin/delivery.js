@@ -23,6 +23,11 @@ import {
   sendDeliveredNotifications,
   sendFailedDeliveryNotifications,
 } from "../../services/orderDeliveryNotification.js";
+import { withTimeout, summarizeEmails } from "../../services/emailDelivery.js";
+
+/* How long the request waits for notification emails before responding.
+   Emails keep sending in the background if this elapses. */
+const NOTIFY_WAIT_MS = 12_000;
 
 const router = express.Router();
 
@@ -589,23 +594,27 @@ router.post("/:orderId/delivered", async (req, res) => {
       `| group=${groupStatus}`
     );
 
-    /* Notifications (fire & forget) */
-    sendDeliveredNotifications({
-      orderId,
-      orderGroupId: order.order_group_id,
-    }).catch((err) =>
-      console.warn("[admin/delivery] delivered notification failed:", err.message)
+    /* Notifications — awaited (bounded) so the admin sees whether the
+       buyer / seller were actually emailed. */
+    const notifications = await withTimeout(
+      sendDeliveredNotifications({
+        orderId,
+        orderGroupId: order.order_group_id,
+      }).catch((err) => ({ ok: false, error: err.message, emails: null })),
+      NOTIFY_WAIT_MS,
+      { ok: false, pending: true, emails: null }
     );
 
     return res.json({
       success: true,
-      message: "Order marked as delivered. Buyer has 48 hours to confirm receipt.",
+      message: `Order marked as delivered. Buyer has 48 hours to confirm receipt. ${summarizeEmails(notifications)}`,
       data: {
         orderId,
         trackingId   : order.tracking_id,
         deliveredAt  : new Date().toISOString(),
         autoConfirmAt: autoConfirmAt.toISOString(),
         groupStatus,
+        notifications,
       },
     });
 

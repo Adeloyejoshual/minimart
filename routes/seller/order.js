@@ -26,6 +26,11 @@ import { pool } from "../../config/db.js";
 import { authenticateSeller } from "../../middleware/sellerAuth.js";
 import { sendShipmentNotifications } from "../../services/orderShipNotification.js";
 import { syncShippedOrderToDelivery } from "../../services/deliveryIntegration.js";
+import { withTimeout, summarizeEmails } from "../../services/emailDelivery.js";
+
+/* How long "Mark shipped" waits for the buyer/seller emails before
+   responding. Emails keep sending in the background if this elapses. */
+const NOTIFY_WAIT_MS = 12_000;
 
 const router = express.Router();
 
@@ -1521,26 +1526,32 @@ router.patch(
 
       /* ── NOTIFICATIONS ── */
 
+      let notifications = null;
+
       if (
         newStatus ===
         "shipped"
       ) {
-        sendShipmentNotifications({
-          orderId,
-          orderGroupId:
-            order.order_group_id,
-          sellerId,
+        /* Awaited (bounded) so the seller sees whether the buyer was emailed */
+        notifications = await withTimeout(
+          sendShipmentNotifications({
+            orderId,
+            orderGroupId:
+              order.order_group_id,
+            sellerId,
 
-          shippedAt:
-            updated.updated_at ??
-            new Date(),
-        }).catch(
-          (error) => {
+            shippedAt:
+              updated.updated_at ??
+              new Date(),
+          }).catch((error) => {
             console.warn(
               "[seller/orders] shipment notification failed:",
               error.message
             );
-          }
+            return { ok: false, error: error.message, emails: null };
+          }),
+          NOTIFY_WAIT_MS,
+          { ok: false, pending: true, emails: null }
         );
       } else {
         dispatchStatusNotifications({
@@ -1574,9 +1585,12 @@ router.patch(
         success: true,
 
         message:
-          `Order status updated to "${STATUS_LABELS[newStatus] ?? newStatus}"`,
+          `Order status updated to "${STATUS_LABELS[newStatus] ?? newStatus}"` +
+          (notifications ? `. ${summarizeEmails(notifications)}` : ""),
 
         data: {
+          notifications,
+
           orderId:
             updated.id,
 

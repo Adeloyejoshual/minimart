@@ -18,6 +18,11 @@ import { pool } from "../config/db.js";
 import { sendShipmentNotifications }  from "./orderShipNotification.js";
 import { sendDeliveredNotifications } from "./orderDeliveryNotification.js";
 import { syncShippedOrderToDelivery } from "./deliveryIntegration.js";
+import { withTimeout }                from "./emailDelivery.js";
+
+/* Max wait per sub-order for its notification emails (they continue in the
+   background if this elapses). Kept short because bulk runs sequentially. */
+const NOTIFY_WAIT_MS = 8_000;
 
 /* ── Constants ─────────────────────────────────────────────── */
 export const CHAIN       = ["pending", "confirmed", "processing", "shipped", "delivered"];
@@ -218,23 +223,37 @@ export async function advanceOrder({ orderId, target, adminId, note }) {
     await client.query("COMMIT");
     committed = true;
 
-    /* ── Post-commit side effects (fire & forget) ── */
+    /* ── Post-commit side effects ──
+       Emails are awaited (bounded) so the caller can report whether the
+       buyer / seller were actually notified. */
+    let notifications = null;
+    const pendingFallback = { ok: false, pending: true, emails: null };
+    const onError = (err) => ({ ok: false, error: err.message, emails: null });
+
     if (target === "shipped") {
       syncShippedOrderToDelivery(order.id)
         .catch((err) => console.warn("[adminOrderTransitions] delivery sync deferred:", err.message));
-      sendShipmentNotifications({
-        orderId     : order.id,
-        orderGroupId: order.order_group_id,
-        sellerId    : order.seller_id,
-        shippedAt   : new Date(),
-      }).catch((err) => console.warn("[adminOrderTransitions] shipment notification failed:", err.message));
+      notifications = await withTimeout(
+        sendShipmentNotifications({
+          orderId     : order.id,
+          orderGroupId: order.order_group_id,
+          sellerId    : order.seller_id,
+          shippedAt   : new Date(),
+        }).catch(onError),
+        NOTIFY_WAIT_MS,
+        pendingFallback
+      );
     }
 
     if (target === "delivered") {
-      sendDeliveredNotifications({
-        orderId     : order.id,
-        orderGroupId: order.order_group_id,
-      }).catch((err) => console.warn("[adminOrderTransitions] delivered notification failed:", err.message));
+      notifications = await withTimeout(
+        sendDeliveredNotifications({
+          orderId     : order.id,
+          orderGroupId: order.order_group_id,
+        }).catch(onError),
+        NOTIFY_WAIT_MS,
+        pendingFallback
+      );
     }
 
     return {
@@ -245,6 +264,7 @@ export async function advanceOrder({ orderId, target, adminId, note }) {
       to         : target,
       hops       : path,
       groupStatus: newGroupStatus,
+      notifications,
     };
 
   } catch (err) {
