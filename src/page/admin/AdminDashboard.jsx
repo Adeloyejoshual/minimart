@@ -461,6 +461,11 @@ function useActions(api, reload) {
       await reload.orders();
     }),
 
+    deliverOrder: (id) => run(`do-${id}`, async () => {
+      await api.post(`/delivery/${id}/delivered`, {});
+      await reload.orders();
+    }),
+
     toggleSystem: async (key, system) => {
       const next = { ...system, [key]: !system[key] };
       reload.system(next);
@@ -661,6 +666,7 @@ export default function AdminDashboard() {
         orderQ={orderQ}
         setOrderQ={setOrderQ}
         cancelOrder={actions.cancelOrder}
+        deliverOrder={actions.deliverOrder}
         busy={actions.busy}
         reloadOrders={data.reload.orders}
         confirm={confirm}

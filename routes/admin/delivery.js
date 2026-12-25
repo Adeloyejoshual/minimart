@@ -58,7 +58,7 @@ const VALID_TRANSITIONS = {
 function isTransitionAllowed(fromStatus, toStatus, role = "admin") {
   if (role === "admin") {
     const adminTransitions = {
-      shipped:          ["out_for_delivery"],
+      shipped:          ["out_for_delivery", "delivered"],
       out_for_delivery: ["delivered", "failed_delivery"],
       failed_delivery:  ["out_for_delivery", "cancelled"],
     };
@@ -70,7 +70,7 @@ function isTransitionAllowed(fromStatus, toStatus, role = "admin") {
 /**
  * Marks sub-order as delivered and sets up 48-hour auto-confirm timer
  */
-async function markSubOrderDelivered(client, orderId, orderGroupId, adminId) {
+async function markSubOrderDelivered(client, orderId, orderGroupId, adminId, fromStatus = "out_for_delivery") {
   const autoConfirmAt = new Date(Date.now() + 48 * 60 * 60 * 1000); // 48 hours
 
   await client.query(
@@ -99,7 +99,7 @@ async function markSubOrderDelivered(client, orderId, orderGroupId, adminId) {
   await writeHistory(client, {
     orderId,
     orderGroupId,
-    fromStatus: "out_for_delivery",
+    fromStatus,
     toStatus  : "delivered",
     adminId,
     note      : "Delivered by agent. 48-hour auto-confirmation window started.",
@@ -525,7 +525,7 @@ router.post("/:orderId/delivered", async (req, res) => {
       return res.status(400).json({
         success: false,
         message: `Cannot mark delivered from status "${order.status}". ` +
-                 `Order must be "out_for_delivery".`,
+                 `Order must be "shipped" or "out_for_delivery".`,
         data   : { currentStatus: order.status },
       });
     }
@@ -535,7 +535,8 @@ router.post("/:orderId/delivered", async (req, res) => {
       client,
       orderId,
       order.order_group_id,
-      adminId
+      adminId,
+      order.status
     );
 
     /* Update dispatch record with proof of delivery */
