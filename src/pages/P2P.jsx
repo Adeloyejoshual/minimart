@@ -154,13 +154,13 @@ const SparkleIcon   = ({ size = 11 }) => <Ico size={size} fill="currentColor" st
 ══════════════════════════════════════════════════════════ */
 const SECTION_CARDS = [
   { label: "Trending", sub: "Most popular", Icon: TrendingIcon, path: "/trending",
-    grad: "linear-gradient(135deg,#ff416c,#ff4b2b)", shadow: "rgba(255,65,108,.4)" },
-  { label: "Deals",    sub: "Under ₦50k",    Icon: DealsIcon,    path: "/deals",
-    grad: "linear-gradient(135deg,#11998e,#38ef7d)", shadow: "rgba(17,153,142,.4)" },
+    grad: "linear-gradient(135deg,#ff7a1a,#ff6000)", shadow: "rgba(255,96,0,.4)" },
+  { label: "Deals",    sub: "Under ₦50k",    Icon: DealsIcon,    path: "/flash-sales",
+    grad: "linear-gradient(135deg,#ff9a3d,#ff6000)", shadow: "rgba(255,96,0,.35)" },
   { label: "New",      sub: "Just listed",   Icon: NewIcon,      path: "/latest",
-    grad: "linear-gradient(135deg,#667eea,#764ba2)", shadow: "rgba(102,126,234,.4)" },
+    grad: "linear-gradient(135deg,#ff8a5c,#e64f00)", shadow: "rgba(230,79,0,.35)" },
   { label: "Near You", sub: "Closest first", Icon: NearbyIcon,   path: "/nearby",
-    grad: "linear-gradient(135deg,#f093fb,#f5576c)", shadow: "rgba(240,147,251,.4)" },
+    grad: "linear-gradient(135deg,#ff7a1a,#ff5a1a)", shadow: "rgba(255,90,26,.35)" },
 ];
 
 /* ══════════════════════════════════════════════════════════
@@ -1063,7 +1063,7 @@ export default function Homepage({ user }) {
               {featured.length > 4 && (
                 <button
                   className="hm-section-link"
-                  onClick={() => navigate("/promoted")}
+                  onClick={() => navigate("/trending")}
                 >
                   See all →
                 </button>
@@ -1089,7 +1089,7 @@ export default function Homepage({ user }) {
               </h2>
               <button
                 className="hm-section-link"
-                onClick={() => navigate("/deals")}
+                onClick={() => navigate("/flash-sales")}
               >
                 See all →
               </button>
