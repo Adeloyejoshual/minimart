@@ -263,20 +263,24 @@ const RankedCard = memo(function RankedCard({
   product, rank, priority, onView, onClick, elite = false,
 }) {
   const isTop3 = rank <= 3;
+  const medal  = rank === 1 ? "gold" : rank === 2 ? "silver" : "bronze";
   return (
     <div className={[
       "tr-ranked-wrap",
       isTop3  ? "tr-ranked-wrap--top"   : "",
       elite   ? "tr-ranked-wrap--elite" : "",
     ].filter(Boolean).join(" ")}>
-      <span className={[
-        "tr-rank-badge",
-        isTop3  ? "tr-rank-badge--top"   : "",
-        elite   ? "tr-rank-badge--elite" : "",
-      ].filter(Boolean).join(" ")}>
-        {isTop3 && <Icon.Trophy size={13} />}
-        #{rank}
-      </span>
+      {isTop3 && (
+        <span className={[
+          "tr-rank-badge",
+          "tr-rank-badge--top",
+          `tr-rank-badge--${medal}`,
+          elite ? "tr-rank-badge--elite" : "",
+        ].filter(Boolean).join(" ")}>
+          <Icon.Trophy size={13} />
+          #{rank}
+        </span>
+      )}
       <MasonryCard
         product={product}
         priority={priority}

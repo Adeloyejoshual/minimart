@@ -5,22 +5,22 @@
 ══════════════════════════════════════════════════════════════ */
 :root {
   /* Brand */
-  --tr-orange        : #ff6b35;
-  --tr-orange-soft   : rgba(255,107,53,0.10);
-  --tr-orange-hover  : #e64a19;
-  --tr-amber         : #f59e0b;
-  --tr-amber-soft    : rgba(245,158,11,0.10);
+  --tr-orange        : #ff6000;
+  --tr-orange-soft   : rgba(255,96,0,0.10);
+  --tr-orange-hover  : #e64f00;
+  --tr-amber         : #ff6000;
+  --tr-amber-soft    : rgba(255,96,0,0.10);
   --tr-red           : #e74c3c;
   --tr-red-soft      : rgba(231,76,60,0.07);
   --tr-red-border    : rgba(231,76,60,0.18);
 
   /* Elite accent */
-  --tr-elite-purple  : #7c3aed;
+  --tr-elite-purple  : #1e3a5f;
   --tr-elite-blue    : #0ea5e9;
-  --tr-elite-amber   : #f59e0b;
-  --tr-elite-red     : #ef4444;
-  --tr-elite-grad    : linear-gradient(135deg,#f59e0b,#ef4444,#7c3aed);
-  --tr-elite-glow    : 0 4px 20px rgba(245,158,11,0.35);
+  --tr-elite-amber   : #ff6000;
+  --tr-elite-red     : #e64f00;
+  --tr-elite-grad    : linear-gradient(135deg,#ff6000,#e64f00,#1e3a5f);
+  --tr-elite-glow    : 0 4px 20px rgba(255,96,0,0.35);
 
   /* Elite surfaces */
   --tr-elite-bg      : #0a0a0f;
@@ -43,7 +43,7 @@
   --tr-text          : #1a1a2e;
   --tr-text-2        : #4a4a6a;
   --tr-text-muted    : #8888aa;
-  --tr-bg            : #f4f4f8;
+  --tr-bg            : #f5f5f7;
 
   /* Misc */
   --tr-font          : "Inter","SF Pro Display",-apple-system,
@@ -85,7 +85,9 @@
   flex          : 1;
   display       : flex;
   flex-direction: column;
-  padding-bottom: calc(80px + env(safe-area-inset-bottom));
+  /* Reserve exactly the fixed BottomNav height (52px item + 1px border)
+     + safe-area so the footer sits flush above the button nav. */
+  padding-bottom: calc(53px + env(safe-area-inset-bottom, 0px));
 }
 
 /* ══════════════════════════════════════════════════════════════
@@ -146,7 +148,7 @@
   gap           : 5px;
   padding       : 3px 10px;
   background    : var(--tr-amber-soft);
-  border        : 1px solid rgba(245,158,11,0.25);
+  border        : 1px solid rgba(255,96,0,0.25);
   color         : var(--tr-amber);
   border-radius : var(--tr-r-pill);
   font-size     : 0.68rem;
@@ -319,11 +321,11 @@
 }
 .tr-rank-badge--top {
   background  : linear-gradient(135deg,
-    rgba(245,158,11,0.90),
-    rgba(239,68,68,0.90)
+    rgba(255,96,0,0.90),
+    rgba(230,79,0,0.90)
   );
   color       : #fff;
-  box-shadow  : 0 2px 8px rgba(245,158,11,0.40);
+  box-shadow  : 0 2px 8px rgba(255,96,0,0.40);
 }
 
 /* MasonryCard overrides */
@@ -439,7 +441,7 @@
   height         : 86px;
   border-radius  : 50%;
   background     : var(--tr-amber-soft);
-  border         : 1.5px solid rgba(245,158,11,0.22);
+  border         : 1.5px solid rgba(255,96,0,0.22);
   color          : var(--tr-amber);
   margin-bottom  : 4px;
 }
@@ -469,10 +471,10 @@
   font-family  : var(--tr-font);
   cursor       : pointer;
   transition   : all 0.2s ease;
-  box-shadow   : 0 4px 16px rgba(245,158,11,0.30);
+  box-shadow   : 0 4px 16px rgba(255,96,0,0.30);
 }
 .tr-empty-btn:hover {
-  background: #d97706;
+  background: #e64f00;
   transform : translateY(-2px);
 }
 
@@ -601,7 +603,7 @@
 ══════════════════════════════════════════════════════════════ */
 .tr-scroll-top {
   position       : fixed;
-  bottom         : calc(72px + env(safe-area-inset-bottom) + 16px);
+  bottom         : calc(53px + env(safe-area-inset-bottom, 0px) + 16px);
   right          : 16px;
   width          : 42px;
   height         : 42px;
@@ -697,19 +699,19 @@
 }
 .elite-tr-orb--1 {
   width: 460px; height: 460px;
-  background: radial-gradient(circle, #f59e0b, transparent 68%);
+  background: radial-gradient(circle, #ff6000, transparent 68%);
   top: -120px; left: -80px;
   animation-delay: 0s;
 }
 .elite-tr-orb--2 {
   width: 340px; height: 340px;
-  background: radial-gradient(circle, #ef4444, transparent 68%);
+  background: radial-gradient(circle, #e64f00, transparent 68%);
   top: -60px; right: 180px;
   animation-delay: -3s;
 }
 .elite-tr-orb--3 {
   width: 280px; height: 280px;
-  background: radial-gradient(circle, #7c3aed, transparent 68%);
+  background: radial-gradient(circle, #1e3a5f, transparent 68%);
   bottom: -80px; right: -40px;
   animation-delay: -5.5s;
 }
@@ -735,8 +737,8 @@
   display       : inline-flex;
   align-items   : center;
   gap           : 8px;
-  background    : rgba(245,158,11,0.12);
-  border        : 1px solid rgba(245,158,11,0.28);
+  background    : rgba(255,96,0,0.12);
+  border        : 1px solid rgba(255,96,0,0.28);
   color         : var(--tr-elite-amber);
   font-size     : 0.72rem;
   font-weight   : 700;
@@ -768,7 +770,7 @@
 }
 .elite-tr-title-accent {
   background             : linear-gradient(
-                             135deg, #fbbf24, #f87171, #a78bfa
+                             135deg, #ff9a3d, #ff6000, #e64f00
                            );
   -webkit-background-clip: text;
   -webkit-text-fill-color: transparent;
@@ -800,8 +802,8 @@
   width          : 32px;
   height         : 32px;
   border-radius  : 8px;
-  background     : rgba(245,158,11,0.12);
-  border         : 1px solid rgba(245,158,11,0.20);
+  background     : rgba(255,96,0,0.12);
+  border         : 1px solid rgba(255,96,0,0.20);
   color          : var(--tr-elite-amber);
   flex-shrink    : 0;
 }
@@ -871,13 +873,13 @@
   width          : 40px;
   height         : 40px;
   border-radius  : 11px;
-  background     : linear-gradient(135deg, #f59e0b, #ef4444);
+  background     : linear-gradient(135deg, #ff6000, #e64f00);
   display        : flex;
   align-items    : center;
   justify-content: center;
   color          : #fff;
   flex-shrink    : 0;
-  box-shadow     : 0 4px 14px rgba(245,158,11,0.35);
+  box-shadow     : 0 4px 14px rgba(255,96,0,0.35);
 }
 .elite-tr-brand-icon svg {
   stroke        : #fff;
@@ -904,10 +906,10 @@
 .elite-tr-live-counter {
   background   : linear-gradient(
                    135deg,
-                   rgba(245,158,11,0.12),
-                   rgba(239,68,68,0.06)
+                   rgba(255,96,0,0.12),
+                   rgba(230,79,0,0.06)
                  );
-  border       : 1px solid rgba(245,158,11,0.22);
+  border       : 1px solid rgba(255,96,0,0.22);
   border-radius: var(--tr-r-md);
   padding      : 14px 16px;
   display      : flex;
@@ -921,7 +923,7 @@
   width          : 36px;
   height         : 36px;
   border-radius  : 9px;
-  background     : rgba(245,158,11,0.15);
+  background     : rgba(255,96,0,0.15);
   color          : var(--tr-elite-amber);
   flex-shrink    : 0;
   animation      : tr-flame-pulse 1.5s ease-in-out infinite;
@@ -993,8 +995,8 @@
   color     : var(--tr-elite-text);
 }
 .elite-tr-opt--active {
-  background  : rgba(245,158,11,0.12);
-  border-color: rgba(245,158,11,0.28);
+  background  : rgba(255,96,0,0.12);
+  border-color: rgba(255,96,0,0.28);
   color       : var(--tr-elite-amber);
   font-weight : 650;
 }
@@ -1006,7 +1008,7 @@
   width          : 18px;
   height         : 18px;
   border-radius  : 50%;
-  background     : rgba(245,158,11,0.18);
+  background     : rgba(255,96,0,0.18);
   color          : var(--tr-elite-amber);
   flex-shrink    : 0;
 }
@@ -1160,11 +1162,11 @@
   color       : var(--tr-elite-text);
 }
 .elite-tr-pill--active {
-  background  : linear-gradient(135deg,#f59e0b,#ef4444);
+  background  : linear-gradient(135deg,#ff6000,#e64f00);
   border-color: transparent;
   color       : #fff;
   font-weight : 700;
-  box-shadow  : 0 3px 12px rgba(245,158,11,0.35);
+  box-shadow  : 0 3px 12px rgba(255,96,0,0.35);
 }
 
 /* ══════════════════════════════════════════════════════════════
@@ -1189,10 +1191,10 @@
   box-shadow  : 0 2px 14px rgba(0,0,0,0.30);
 }
 .tr-root--elite .tr-masonry .masonry-card:hover {
-  border-color: rgba(245,158,11,0.25);
+  border-color: rgba(255,96,0,0.25);
   box-shadow  :
     0 12px 36px rgba(0,0,0,0.45),
-    0 0 0 1px rgba(245,158,11,0.15);
+    0 0 0 1px rgba(255,96,0,0.15);
   transform   : translateY(-4px);
 }
 .tr-root--elite .tr-masonry .masonry-name  { color: var(--tr-elite-text); }
@@ -1204,19 +1206,19 @@
 
 /* Elite rank badge */
 .tr-rank-badge--elite {
-  background    : rgba(245,158,11,0.18);
-  border        : 1px solid rgba(245,158,11,0.28);
+  background    : rgba(255,96,0,0.18);
+  border        : 1px solid rgba(255,96,0,0.28);
   color         : var(--tr-elite-amber);
   backdrop-filter: none;
 }
 .tr-rank-badge--top.tr-rank-badge--elite {
   background  : linear-gradient(135deg,
-    rgba(245,158,11,0.90),
-    rgba(239,68,68,0.90)
+    rgba(255,96,0,0.90),
+    rgba(230,79,0,0.90)
   );
   border-color: transparent;
   color       : #fff;
-  box-shadow  : 0 2px 10px rgba(245,158,11,0.45);
+  box-shadow  : 0 2px 10px rgba(255,96,0,0.45);
 }
 
 /* Top-3 ring in elite */
@@ -1224,7 +1226,7 @@
   outline-color : var(--tr-elite-amber);
   outline-offset: -2px;
   box-shadow    :
-    0 0 0 2px rgba(245,158,11,0.25),
+    0 0 0 2px rgba(255,96,0,0.25),
     0 8px 24px rgba(0,0,0,0.35);
 }
 
@@ -1324,8 +1326,8 @@
   width          : 52px;
   height         : 52px;
   border-radius  : 50%;
-  background     : rgba(245,158,11,0.10);
-  border         : 1.5px solid rgba(245,158,11,0.22);
+  background     : rgba(255,96,0,0.10);
+  border         : 1.5px solid rgba(255,96,0,0.22);
   color          : var(--tr-elite-amber);
   flex-shrink    : 0;
 }
@@ -1341,7 +1343,7 @@
   gap          : 7px;
   padding      : 9px 22px;
   border-radius: var(--tr-r-pill);
-  background   : linear-gradient(135deg, #f59e0b, #ef4444);
+  background   : linear-gradient(135deg, #ff6000, #e64f00);
   border       : none;
   color        : #fff;
   font-size    : 0.82rem;
@@ -1349,7 +1351,7 @@
   font-family  : var(--tr-font);
   cursor       : pointer;
   transition   : opacity 0.18s, transform 0.18s;
-  box-shadow   : 0 4px 16px rgba(245,158,11,0.35);
+  box-shadow   : 0 4px 16px rgba(255,96,0,0.35);
 }
 .elite-tr-feed-end-btn:hover {
   opacity  : 0.85;
@@ -1375,8 +1377,8 @@
   width          : 96px;
   height         : 96px;
   border-radius  : 50%;
-  background     : rgba(245,158,11,0.08);
-  border         : 1.5px solid rgba(245,158,11,0.18);
+  background     : rgba(255,96,0,0.08);
+  border         : 1.5px solid rgba(255,96,0,0.18);
   color          : var(--tr-elite-amber);
   margin-bottom  : 4px;
 }
@@ -1398,7 +1400,7 @@
   margin-top   : 8px;
   padding      : 13px 32px;
   border-radius: var(--tr-r-md);
-  background   : linear-gradient(135deg, #f59e0b, #ef4444);
+  background   : linear-gradient(135deg, #ff6000, #e64f00);
   border       : none;
   color        : #fff;
   font-size    : 0.90rem;
@@ -1406,7 +1408,7 @@
   font-family  : var(--tr-font);
   cursor       : pointer;
   transition   : opacity 0.18s, transform 0.18s;
-  box-shadow   : 0 6px 22px rgba(245,158,11,0.30);
+  box-shadow   : 0 6px 22px rgba(255,96,0,0.30);
 }
 .elite-tr-empty-btn:hover {
   opacity  : 0.86;
@@ -1480,13 +1482,13 @@
   height         : 46px;
   border         : none;
   border-radius  : 50%;
-  background     : linear-gradient(135deg, #f59e0b, #ef4444);
+  background     : linear-gradient(135deg, #ff6000, #e64f00);
   color          : #fff;
   cursor         : pointer;
   display        : flex;
   align-items    : center;
   justify-content: center;
-  box-shadow     : 0 4px 20px rgba(245,158,11,0.40);
+  box-shadow     : 0 4px 20px rgba(255,96,0,0.40);
   z-index        : 30;
   opacity        : 0;
   transform      : translateY(12px) scale(0.9);
@@ -1501,7 +1503,7 @@
 .elite-tr-scroll-top:hover {
   opacity  : 0.88;
   transform: translateY(-3px) scale(1.08);
-  box-shadow: 0 10px 28px rgba(245,158,11,0.50);
+  box-shadow: 0 10px 28px rgba(255,96,0,0.50);
 }
 
 /* ══════════════════════════════════════════════════════════════
@@ -1590,4 +1592,108 @@
   .elite-tr-orb                            { animation: none; }
   .elite-tr-badge-icon,
   .elite-tr-live-icon                      { animation: none; }
+}
+/* ══════════════════════════════════════════════════════════════
+   TRENDING PREMIUM PASS
+   - Rank badges: TOP 3 ONLY (#1 #2 #3) with medal finishes —
+     no more scattered #23 / #34 / #56 counts on every card
+   - Brand #ff6000 throughout (was #ff6b35 / amber / purple)
+   - Gradient stats bar (mobile), glass hero stats (desktop)
+   - Brand gradient CTAs + scroll-top, press states
+══════════════════════════════════════════════════════════════ */
+
+/* ── Top-3 medal badges ── */
+.tr-rank-badge.tr-rank-badge--gold {
+  background: linear-gradient(135deg, #fbbf24, #f59e0b);
+  color     : #fff;
+  box-shadow: 0 2px 10px rgba(245,158,11,0.45);
+}
+.tr-rank-badge.tr-rank-badge--silver {
+  background: linear-gradient(135deg, #e5e7eb, #9ca3af);
+  color     : #fff;
+  box-shadow: 0 2px 10px rgba(156,163,175,0.45);
+}
+.tr-rank-badge.tr-rank-badge--bronze {
+  background: linear-gradient(135deg, #d97706, #92400e);
+  color     : #fff;
+  box-shadow: 0 2px 10px rgba(217,119,6,0.45);
+}
+
+/* ── Mobile stats bar: brand gradient ── */
+.tr-stats-bar {
+  background   : linear-gradient(135deg, #ff6000, #e64f00);
+  border-color : transparent;
+  box-shadow   : 0 8px 24px rgba(255,96,0,0.28);
+}
+.tr-stats-bar .tr-stat-val    { color: #fff; }
+.tr-stats-bar .tr-stat-label  { color: rgba(255,255,255,0.78); }
+.tr-stats-bar .tr-stat-icon   { color: #fff; }
+.tr-stats-bar .tr-stat-divider{ background: rgba(255,255,255,0.28); }
+.tr-stats-bar .tr-sort-label  { color: rgba(255,255,255,0.78); }
+.tr-stats-bar .tr-sort-select {
+  background-color: rgba(255,255,255,0.16);
+  border-color    : rgba(255,255,255,0.35);
+  color           : #fff;
+  background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='%23ffffff'%3E%3Cpath d='M7 10l5 5 5-5z'/%3E%3C/svg%3E");
+}
+.tr-stats-bar .tr-sort-select:focus {
+  border-color: rgba(255,255,255,0.85);
+  box-shadow  : 0 0 0 3px rgba(255,255,255,0.25);
+}
+.tr-stats-bar .tr-sort-select option { color: #1a1a2e; }
+
+/* ── Mobile brand gradient CTAs ── */
+.tr-empty-btn {
+  background: linear-gradient(135deg, #ff6000, #e64f00);
+  box-shadow: 0 6px 20px rgba(255,96,0,0.35);
+}
+.tr-empty-btn:hover {
+  background: linear-gradient(135deg, #ff6000, #e64f00);
+  opacity   : 0.9;
+}
+.tr-feed-end-btn:not(.tr-feed-end-btn--ghost) {
+  background  : linear-gradient(135deg, #ff6000, #e64f00);
+  border-color: transparent;
+  color       : #fff;
+  box-shadow  : 0 4px 16px rgba(255,96,0,0.30);
+}
+.tr-feed-end-btn:not(.tr-feed-end-btn--ghost):hover {
+  background: linear-gradient(135deg, #ff6000, #e64f00);
+  opacity   : 0.9;
+}
+
+/* ── Mobile scroll-top: brand gradient ── */
+.tr-scroll-top {
+  background  : linear-gradient(135deg, #ff6000, #e64f00);
+  border-color: transparent;
+  color       : #fff;
+  box-shadow  : 0 6px 20px rgba(255,96,0,0.35);
+}
+.tr-scroll-top:hover {
+  background: linear-gradient(135deg, #ff6000, #e64f00);
+  color     : #fff;
+  opacity   : 0.9;
+}
+
+/* ── Press states ── */
+.tr-masonry .masonry-card:active {
+  transform: scale(0.97);
+}
+.tr-root--elite .tr-masonry .masonry-card:active {
+  transform: scale(0.97);
+}
+
+/* ── Desktop hero stats: glass pills ── */
+.elite-tr-stats {
+  gap: 14px;
+}
+.elite-tr-stat-div {
+  display: none;
+}
+.elite-tr-stat {
+  background     : rgba(255,255,255,0.05);
+  border         : 1px solid rgba(255,255,255,0.09);
+  border-radius  : 14px;
+  padding        : 10px 16px;
+  backdrop-filter: blur(8px);
 }
