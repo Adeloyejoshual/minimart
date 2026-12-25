@@ -251,3 +251,54 @@
   z-index: 400;
   box-shadow: 0 6px 18px rgba(0,0,0,0.2);
 }
+
+/* ════════════════════════════════════════════════════════════
+   MAKE OFFER — range hint, active quick pick, amount preview,
+   reason chips, low-offer hint, sending state
+════════════════════════════════════════════════════════════ */
+.offer-range-hint {
+  margin-top: 6px;
+  font-size: 12px;
+  color: #667781;
+}
+.offer-range-hint strong { color: inherit; font-weight: 700; }
+.offer-amount-preview {
+  margin-top: 4px;
+  font-size: 15px;
+  font-weight: 800;
+  color: #ff6000;
+}
+.offer-low-hint {
+  margin-top: 6px;
+  padding: 8px 10px;
+  border-radius: 10px;
+  background: #fff7ed;
+  border: 1px solid rgba(255,96,0,0.25);
+  font-size: 12px;
+  color: #9a3412;
+}
+.modal-quick-btn--active {
+  background: linear-gradient(135deg, #ff6000, #e64f00) !important;
+  border-color: transparent !important;
+  color: #fff !important;
+  box-shadow: 0 4px 14px rgba(255,96,0,0.35);
+}
+.modal-quick-btn--active span { color: rgba(255,255,255,0.9) !important; }
+.offer-reason-chips {
+  display: flex;
+  flex-wrap: wrap;
+  gap: 6px;
+  margin-bottom: 8px;
+}
+.offer-reason-chip {
+  padding: 5px 10px;
+  border-radius: 999px;
+  border: 1px solid rgba(255,96,0,0.3);
+  background: transparent;
+  color: #ff6000;
+  font-size: 12px;
+  font-weight: 600;
+  cursor: pointer;
+}
+.offer-reason-chip:active { background: rgba(255,96,0,0.1); }
+.modal-send:disabled { opacity: 0.6; cursor: default; }
