@@ -122,6 +122,88 @@ router.post("/bulk", async (req, res) => {
   }
 });
 
+/* GET /group/:groupId -> the buyer's full checkout: parent order + every seller sub-order with items */
+router.get("/group/:groupId", async (req, res) => {
+  const { groupId } = req.params;
+  if (!UUID_RE.test(groupId)) return res.status(404).json({ success: false, message: "Order not found" });
+
+  try {
+    const { rows: [group] } = await pool.query(
+      `SELECT
+         og.id, og.tracking_id, og.status, og.created_at,
+         og.grand_total, og.delivery_fee, og.discount, og.coupon_code,
+         og.payment_method, og.payment_status, og.notes AS order_notes,
+         u.id    AS buyer_id,
+         u.name  AS buyer_name,
+         u.email AS buyer_email,
+         a.recipient_name,
+         a.phone AS buyer_phone,
+         a.address_line, a.bus_stop, a.landmark, a.city, a.state
+       FROM public.order_groups og
+       LEFT JOIN market.users          u ON u.id = og.user_id
+       LEFT JOIN public.user_addresses a ON a.id = og.address_id
+       WHERE og.id = $1`,
+      [groupId]
+    );
+    if (!group) return res.status(404).json({ success: false, message: "Order not found" });
+
+    const { rows: orders } = await pool.query(
+      `SELECT
+         o.id, o.tracking_id, o.status, o.subtotal, o.created_at, o.updated_at,
+         o.shipped_at, o.delivered_at, o.seller_id,
+         s.name         AS seller_name,
+         s.email        AS seller_email,
+         s.phone_number AS seller_phone,
+         d.dispatch_code,
+         d.status       AS dispatch_status,
+         d.estimated_at,
+         d.failure_reason,
+         da.name        AS agent_name,
+         da.phone       AS agent_phone
+       FROM public.orders o
+       LEFT JOIN market.users            s  ON s.id = o.seller_id
+       LEFT JOIN public.order_dispatches d  ON d.order_id = o.id
+       LEFT JOIN public.delivery_agents  da ON da.id = d.agent_id
+       WHERE o.order_group_id = $1
+       ORDER BY o.created_at ASC, o.id ASC`,
+      [groupId]
+    );
+
+    let items = [];
+    if (orders.length) {
+      ({ rows: items } = await pool.query(
+        `SELECT
+           oi.id, oi.order_id, oi.product_id, oi.variant_id, oi.variant_name, oi.sku,
+           oi.quantity, oi.price, oi.image,
+           p.name AS product_name,
+           (oi.quantity * oi.price) AS line_total
+         FROM public.order_items oi
+         LEFT JOIN market.products p ON p.id = oi.product_id
+         WHERE oi.order_id = ANY($1)
+         ORDER BY oi.id`,
+        [orders.map((o) => o.id)]
+      ));
+    }
+
+    const byOrder = new Map();
+    for (const it of items) {
+      if (!byOrder.has(it.order_id)) byOrder.set(it.order_id, []);
+      byOrder.get(it.order_id).push(it);
+    }
+
+    return res.json({
+      success: true,
+      data: {
+        group,
+        orders: orders.map((o) => ({ ...o, items: byOrder.get(o.id) ?? [] })),
+      },
+    });
+  } catch (err) {
+    console.error("[admin/orders] group detail:", err.message);
+    return res.status(500).json({ success: false, message: `Failed to load order: ${err.message}` });
+  }
+});
+
 /* GET /:id -> one seller sub-order with seller contact and line items */
 router.get("/:id", async (req, res) => {
   const { id } = req.params;

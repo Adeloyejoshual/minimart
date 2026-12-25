@@ -64,13 +64,26 @@ function BulkButtons({ orders, busyKey, busy, confirm, bulkOrders, label }) {
 }
 
 /* ── Parent-order header row ── */
-function GroupRow({ group, busy, confirm, bulkOrders, allChecked, someChecked, onToggleAll }) {
+function GroupRow({ group, busy, confirm, bulkOrders, allChecked, someChecked, onToggleAll, openGroup }) {
   const { key, parentTracking, buyer, orders, groupStatus, total } = group;
   const sellers = new Set(orders.map((o) => o.seller_name || o.id)).size;
   const multi   = orders.length > 1;
 
   return (
-    <tr style={{ background: "var(--raised, rgba(79,140,255,.05))" }}>
+    <tr
+      style={{ background: "var(--raised, rgba(79,140,255,.05))", cursor: "pointer" }}
+      onClick={() => openGroup(group)}
+      onKeyDown={(event) => {
+        if (event.key === "Enter" || event.key === " ") {
+          event.preventDefault();
+          openGroup(group);
+        }
+      }}
+      tabIndex={0}
+      role="button"
+      aria-label={`View order ${parentTracking} with ${orders.length} sub-orders`}
+      title="Click to view every seller's part of this order"
+    >
       <td onClick={(e) => e.stopPropagation()}>
         <input
           type="checkbox"
@@ -448,12 +461,174 @@ function OrderDetails({ order, onClose, api, reloadOrders, cancelOrder, confirm 
   );
 }
 
+/* ── Combined view: the buyer's whole checkout, every seller's sub-order ── */
+function OrderGroupDetails({ group, onClose, api, busy, confirm, bulkOrders, openOrder, reloadToken }) {
+  const [data, setData] = useState(null);
+  const [loading, setLoading] = useState(true);
+  const [error, setError] = useState("");
+
+  const groupId = group.key?.startsWith("solo-") ? null : group.key;
+
+  const load = async () => {
+    setLoading(true);
+    setError("");
+    try {
+      if (!groupId) throw new Error("This order has no parent group");
+      const res = await api.get(`/orders/group/${groupId}`);
+      if (!res.data?.data) throw new Error("Order details were not returned by the server");
+      setData(res.data.data);
+    } catch (err) {
+      setError(err.response?.data?.message || err.message || "Could not load order details");
+    } finally {
+      setLoading(false);
+    }
+  };
+
+  useEffect(() => { load(); }, [groupId, reloadToken]);
+
+  const g      = data?.group;
+  const orders = data?.orders ?? [];
+  const sellers = new Set(orders.map((o) => o.seller_id || o.seller_name)).size;
+  const subtotalSum = orders.reduce((sum, o) => sum + (Number(o.subtotal) || 0), 0);
+  const address = g ? [g.address_line, g.bus_stop, g.landmark, g.city, g.state].filter(Boolean).join(", ") : "";
+
+  /* Bulk buttons need rows shaped like the list rows (id + status) */
+  const bulkRows = orders.map((o) => ({ id: o.id, status: o.status }));
+
+  return (
+    <div className="overlay" onClick={onClose}>
+      <div className="modal" onClick={(event) => event.stopPropagation()} style={{ width: "min(900px, 96vw)", maxWidth: 900, maxHeight: "92vh", overflowY: "auto" }}>
+        <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 12, flexWrap: "wrap" }}>
+          <div className="modal-title" style={{ margin: 0 }}>
+            Order #{g?.tracking_id || group.parentTracking}
+            <span className="dim" style={{ fontWeight: 400, fontSize: ".8rem", marginLeft: 8 }}>
+              {orders.length} {orders.length === 1 ? "sub-order" : "sub-orders"}{sellers > 1 ? ` from ${sellers} sellers` : ""}
+            </span>
+          </div>
+          <button type="button" className="btn b-ghost" onClick={onClose}>Close</button>
+        </div>
+
+        {error && <div role="alert" style={{ marginTop: 12, padding: 10, borderRadius: 8, background: "#fff0f0", color: "#a11" }}>{error}</div>}
+        {loading && <p className="dim">Loading order…</p>}
+
+        {g && (
+          <>
+            <div style={{ display: "flex", flexWrap: "wrap", gap: 10, alignItems: "center", margin: "16px 0" }}>
+              <Pill s={g.status} />
+              <span className="mono dim" style={{ fontSize: ".75rem" }}>Placed {fmtDate(g.created_at)}</span>
+              <span className="mono" style={{ color: "var(--green)", fontWeight: 700 }}>{fmtN(g.grand_total ?? subtotalSum)}</span>
+              {Number(g.delivery_fee) > 0 && <span className="dim" style={{ fontSize: ".75rem" }}>incl. delivery {fmtN(g.delivery_fee)}</span>}
+              {Number(g.discount) > 0 && <span className="dim" style={{ fontSize: ".75rem" }}>discount −{fmtN(g.discount)}{g.coupon_code ? ` (${g.coupon_code})` : ""}</span>}
+            </div>
+
+            <div style={{ display: "grid", gridTemplateColumns: "repeat(auto-fit, minmax(250px, 1fr))", gap: 14 }}>
+              <section style={{ border: "1px solid var(--border, #ddd)", borderRadius: 10, padding: 12 }}>
+                <h3 style={{ margin: "0 0 8px", fontSize: ".95rem" }}>Buyer and delivery</h3>
+                <ContactLine label="Buyer" value={g.buyer_name} />
+                <ContactLine label="Email" value={g.buyer_email} href={g.buyer_email ? `mailto:${g.buyer_email}` : null} />
+                <ContactLine label="Phone" value={g.buyer_phone} href={g.buyer_phone ? `tel:${g.buyer_phone}` : null} />
+                <ContactLine label="Recipient" value={g.recipient_name} />
+                <ContactLine label="Address" value={address} />
+              </section>
+              <section style={{ border: "1px solid var(--border, #ddd)", borderRadius: 10, padding: 12 }}>
+                <h3 style={{ margin: "0 0 8px", fontSize: ".95rem" }}>Payment</h3>
+                <ContactLine label="Method" value={g.payment_method} />
+                <ContactLine label="Status" value={g.payment_status} />
+                <ContactLine label="Items total" value={fmtN(subtotalSum)} />
+                {g.order_notes && <ContactLine label="Notes" value={g.order_notes} />}
+              </section>
+            </div>
+
+            {orders.length > 1 && (
+              <section style={{ marginTop: 16, padding: 12, borderRadius: 10, background: "rgba(79,140,255,.08)", border: "1px solid rgba(79,140,255,.25)", display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                <strong style={{ fontSize: ".82rem" }}>Update every seller at once:</strong>
+                <BulkButtons
+                  orders={bulkRows}
+                  busyKey={`bg-${group.key}`}
+                  busy={busy}
+                  confirm={confirm}
+                  bulkOrders={bulkOrders}
+                  label={`in order #${g.tracking_id || group.parentTracking}`}
+                />
+              </section>
+            )}
+
+            <section style={{ marginTop: 18 }}>
+              <h3 style={{ fontSize: ".95rem", margin: "0 0 10px" }}>Sellers in this order</h3>
+              <div style={{ display: "grid", gap: 14 }}>
+                {orders.map((o, index) => (
+                  <article key={o.id} style={{ border: "1px solid var(--border, #ddd)", borderRadius: 10, padding: 14 }}>
+                    <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                      <div>
+                        <div style={{ fontWeight: 700 }}>
+                          {index + 1}. {o.seller_name || "Seller"}{" "}
+                          <span className="mono dim" style={{ fontSize: ".72rem", fontWeight: 400 }}>#{o.tracking_id || String(o.id).slice(0, 8)}</span>
+                        </div>
+                        <div className="dim" style={{ fontSize: ".75rem" }}>
+                          {o.seller_email && <a href={`mailto:${o.seller_email}`} onClick={(e) => e.stopPropagation()}>{o.seller_email}</a>}
+                          {o.seller_email && o.seller_phone && " · "}
+                          {o.seller_phone && <a href={`tel:${o.seller_phone}`} onClick={(e) => e.stopPropagation()}>{o.seller_phone}</a>}
+                        </div>
+                      </div>
+                      <div style={{ display: "flex", alignItems: "center", gap: 10, flexWrap: "wrap" }}>
+                        <Pill s={o.status} />
+                        <strong className="mono" style={{ color: "var(--green)" }}>{fmtN(o.subtotal)}</strong>
+                        <button type="button" className="btn b-solid" onClick={() => openOrder({ id: o.id, tracking_id: o.tracking_id })}>
+                          Manage
+                        </button>
+                      </div>
+                    </div>
+
+                    <div style={{ display: "grid", gap: 8, marginTop: 10 }}>
+                      {o.items.map((item) => (
+                        <div key={item.id} style={{ display: "flex", gap: 10, alignItems: "center", padding: 9, border: "1px solid var(--border, #eee)", borderRadius: 8 }}>
+                          {item.image && <img src={item.image} alt="" style={{ width: 48, height: 48, objectFit: "cover", borderRadius: 6 }} />}
+                          <div style={{ flex: 1, minWidth: 0 }}>
+                            <strong style={{ fontSize: ".84rem" }}>{item.product_name || "Product"}</strong>
+                            <div className="dim" style={{ fontSize: ".75rem" }}>
+                              Qty {item.quantity} · {fmtN(item.price)} each {item.variant_name ? `· ${item.variant_name}` : ""}
+                            </div>
+                          </div>
+                          <strong className="mono" style={{ fontSize: ".82rem" }}>{fmtN(item.line_total)}</strong>
+                        </div>
+                      ))}
+                      {!o.items.length && <p className="dim" style={{ margin: 0 }}>No items found for this seller.</p>}
+                    </div>
+
+                    {(o.dispatch_code || o.shipped_at || o.delivered_at) && (
+                      <p className="dim" style={{ fontSize: ".75rem", margin: "10px 0 0" }}>
+                        {o.shipped_at && <>Shipped {fmtDate(o.shipped_at)} · </>}
+                        {o.delivered_at && <>Delivered {fmtDate(o.delivered_at)} · </>}
+                        {o.dispatch_code && <>Dispatch {o.dispatch_code} · Agent {o.agent_name || "—"} {o.agent_phone ? `(${o.agent_phone})` : ""}</>}
+                        {o.failure_reason && <> · Failed: {o.failure_reason}</>}
+                      </p>
+                    )}
+                  </article>
+                ))}
+                {!loading && !orders.length && <p className="dim">No sub-orders were found for this order.</p>}
+              </div>
+            </section>
+          </>
+        )}
+      </div>
+    </div>
+  );
+}
+
 export default function Orders({
   filteredOrders = [], orderQ, setOrderQ,
   cancelOrder, deliverOrder, bulkOrders, busy, reloadOrders, confirm, api,
 }) {
   const [selectedOrder, setSelectedOrder] = useState(null);
+  const [selectedGroup, setSelectedGroup] = useState(null);
+  const [groupReloadToken, setGroupReloadToken] = useState(0);
   const [selected, setSelected] = useState(() => new Set());
+
+  /* Parent row click: multi-seller (or any grouped) order → combined view; legacy solo row → single view */
+  const openGroup = (group) => {
+    if (group.key?.startsWith("solo-")) setSelectedOrder(group.orders[0]);
+    else setSelectedGroup(group);
+  };
 
   /* Group sub-orders under their parent order (order_group) */
   const groups = useMemo(() => {
@@ -508,6 +683,7 @@ export default function Orders({
   const runBulk = async (ids, action, busyKey) => {
     await bulkOrders(ids, action, busyKey);
     setSelected(new Set());
+    setGroupReloadToken((t) => t + 1);   // refresh the combined view if it is open
   };
 
   return (
@@ -583,6 +759,7 @@ export default function Orders({
                     allChecked={checkedCount === ids.length}
                     someChecked={checkedCount > 0}
                     onToggleAll={() => toggleMany(ids, checkedCount !== ids.length)}
+                    openGroup={openGroup}
                   />,
                   ...group.orders.map((order) => (
                     <OrderRow
@@ -607,10 +784,26 @@ export default function Orders({
         </div>
       </Card>
 
+      {selectedGroup && !selectedOrder && (
+        <OrderGroupDetails
+          group={selectedGroup}
+          onClose={() => setSelectedGroup(null)}
+          api={api}
+          busy={busy}
+          confirm={confirm}
+          bulkOrders={runBulk}
+          openOrder={setSelectedOrder}
+          reloadToken={groupReloadToken}
+        />
+      )}
+
       {selectedOrder && (
         <OrderDetails
           order={selectedOrder}
-          onClose={() => setSelectedOrder(null)}
+          onClose={() => {
+            setSelectedOrder(null);
+            if (selectedGroup) setGroupReloadToken((t) => t + 1);   // back to the combined view, refreshed
+          }}
           api={api}
           reloadOrders={reloadOrders}
           cancelOrder={cancelOrder}
