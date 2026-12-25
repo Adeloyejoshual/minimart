@@ -14,6 +14,7 @@
 
 import { pool } from "../config/db.js";
 import { deliverEmail } from "./emailDelivery.js";
+import { fetchOrderForNotification } from "./orderNotificationData.js";
 
 /* ═══════════════════════════════════════════════════════════════
    CONFIG  (mirrors checkoutNotificationService.js)
@@ -367,71 +368,9 @@ async function createInAppNotification({ userId, type, title, message, link, met
    DATA FETCHER
    Single query — gets everything needed for all notifications.
 ═══════════════════════════════════════════════════════════════ */
-async function fetchShipmentData(orderId) {
-  const { rows: [row] } = await pool.query(
-    `SELECT
-       /* Sub-order */
-       o.id                AS order_id,
-       o.tracking_id,
-       o.subtotal,
-
-       /* Parent group */
-       og.id               AS order_group_id,
-       og.tracking_id      AS parent_tracking_id,
-       og.grand_total,
-       og.delivery_fee,
-
-       /* Buyer */
-       u.id                AS buyer_id,
-       u.name              AS buyer_name,
-       u.email             AS buyer_email,
-
-       /* Seller */
-       s.id                AS seller_id,
-       s.name              AS seller_name,
-       s.email             AS seller_email,
-
-       /* Delivery address */
-       a.recipient_name,
-       a.address_line,
-       a.bus_stop,
-       a.landmark,
-       a.city,
-       a.state,
-       a.phone             AS buyer_phone,
-
-       /* Seller earnings net for this sub-order */
-       se.net_amount
-
-     FROM public.orders o
-     LEFT JOIN public.order_groups     og ON og.id = o.order_group_id
-     LEFT JOIN market.users            u  ON u.id  = og.user_id
-     LEFT JOIN market.users            s  ON s.id  = o.seller_id
-     LEFT JOIN public.user_addresses   a  ON a.id  = og.address_id
-     LEFT JOIN public.seller_earnings  se ON se.order_id = o.id
-     WHERE o.id = $1`,
-    [orderId]
-  );
-  return row ?? null;
-}
-
-async function fetchShipmentItems(orderId) {
-  const { rows } = await pool.query(
-    `SELECT
-       COALESCE(oi.quantity, oi.qty,       0) AS qty,
-       COALESCE(oi.price,    oi.unit_price, 0) AS price,
-       COALESCE(oi.image,    oi.image_url    ) AS image,
-       oi.variant_name                         AS variant,
-       oi.sku,
-       p.name                                  AS name
-     FROM public.order_items oi
-     LEFT JOIN market.products p ON p.id = oi.product_id
-     WHERE oi.order_id = $1
-     ORDER BY oi.id`,
-    [orderId]
-  );
-  return rows;
-}
+/* Data loading moved to orderNotificationData.js (schema-tolerant:
+   selects oi.* and normalises quantity/qty, price/unit_price, image/image_url
+   in JS, and isolates optional dispatch/confirmation lookups). */
 
 /* ═══════════════════════════════════════════════════════════════
    EMAIL — BUYER  "Your shipment is on its way"
@@ -620,10 +559,7 @@ export async function sendShipmentNotifications({
   /* ── 1. Fetch data ── */
   let d, items;
   try {
-    [d, items] = await Promise.all([
-      fetchShipmentData(orderId),
-      fetchShipmentItems(orderId),
-    ]);
+    ({ data: d, items } = await fetchOrderForNotification(orderId));
     if (!d) {
       console.warn(`[orderShipNotification] No data for orderId=${orderId}`);
       return { orderId, ok: false, error: "order not found", emails: null };
