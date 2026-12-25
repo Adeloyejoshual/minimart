@@ -4,9 +4,9 @@
 
 :root {
   /* Brand */
-  --brand:              #f97316;
-  --brand-hover:        #ea580c;
-  --brand-soft:         #fff7ed;
+  --brand:              #ff6000;
+  --brand-hover:        #e64f00;
+  --brand-soft:         #fff3ea;
 
   /* Surfaces */
   --chat-bg:            #efeae2;
@@ -15,7 +15,7 @@
   --chat-border-soft:   #f0f2f5;
 
   /* Bubbles */
-  --bubble-mine-bg:     #f97316;
+  --bubble-mine-bg:     #ff6000;
   --bubble-mine-text:   #ffffff;
   --bubble-their-bg:    #ffffff;
   --bubble-their-text:  #111b21;

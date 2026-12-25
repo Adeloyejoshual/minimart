@@ -358,3 +358,23 @@
   outline: 2.5px solid var(--brand);
   outline-offset: 2px;
 }
+/* ════════════════════════════════════════════════════════════
+   CHAT PREMIUM PASS
+   - Loemart brand (#ff6000 / #e64f00) on send button and sent bubbles
+   - Press feedback on icon buttons and attachment tiles
+════════════════════════════════════════════════════════════ */
+
+.chat-send-btn {
+  background: linear-gradient(135deg, #ff6000, #e64f00) !important;
+  box-shadow: 0 4px 14px rgba(255,96,0,0.35);
+}
+.chat-send-btn:hover:not(:disabled) {
+  background: linear-gradient(135deg, #ff6000, #e64f00) !important;
+  opacity: 0.92;
+}
+
+.chat-icon-btn:active,
+.chat-menu-item:active,
+.attach-option:active {
+  transform: scale(0.96);
+}
