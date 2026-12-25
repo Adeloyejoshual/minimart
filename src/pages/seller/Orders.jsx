@@ -475,9 +475,20 @@ const OrderPanel = ({ order: listRow, onClose, onUpdated }) => {
         const confirmed = data.data?.newStatus ?? pendingStatus;
         setCurrentStatus(confirmed);
         setDetails((prev) => prev ? { ...prev, status: confirmed } : prev);
-        setMsg({ type: "success", text: `Moved to "${STATUS_CFG[confirmed]?.label}" ✓` });
+        /* Server message includes whether the buyer/seller emails were sent */
+        const n = data.data?.notifications;
+        const emailNote = n?.emails
+          ? Object.entries(n.emails)
+              .filter(([, r]) => r)
+              .map(([who, r]) => r.ok ? `📧 ${who} emailed (${r.to})` : `⚠️ ${who} email ${r.skipped ? "skipped" : "failed"}: ${r.error}`)
+              .join(" · ")
+          : n?.pending ? "📧 Emails still sending…" : n?.error ? `⚠️ Emails not sent: ${n.error}` : "";
+        setMsg({
+          type: n && !n.ok && !n.pending ? "warning" : "success",
+          text: `Moved to "${STATUS_CFG[confirmed]?.label}" ✓${emailNote ? ` — ${emailNote}` : ""}`,
+        });
         onUpdated?.();
-        setTimeout(() => setMsg(null), 5000);
+        setTimeout(() => setMsg(null), emailNote ? 12000 : 5000);
       } else {
         setMsg({ type: "error", text: data.message ?? "Update failed" });
       }

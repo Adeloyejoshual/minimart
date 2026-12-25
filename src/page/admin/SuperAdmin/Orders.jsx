@@ -235,8 +235,9 @@ function OrderDetails({ order, onClose, api, reloadOrders, cancelOrder, confirm 
     setError("");
     setNotice("");
     try {
-      await action();
-      setNotice(successMessage);
+      const response = await action();
+      /* Prefer the server message: it now reports whether emails went out */
+      setNotice(response?.data?.message || successMessage);
       await Promise.all([loadDetails(), reloadOrders()]);
     } catch (err) {
       setError(err.response?.data?.message || err.response?.data?.error || err.message || "The order could not be updated");
