@@ -3,10 +3,12 @@ import { fmtN, fmtDate } from "../adminlayout/helpers";
 import { Pill, Card, Rfr, Srch } from "../adminlayout/atoms";
 
 const CANCELLABLE = ["pending", "confirmed", "processing"];
+const DELIVERABLE = ["shipped", "out_for_delivery"];
 
-function OrderRow({ order, busy, confirm, cancelOrder, openOrder }) {
+function OrderRow({ order, busy, confirm, cancelOrder, deliverOrder, openOrder }) {
   const label = order.tracking_id || String(order.id).slice(0, 8);
   const cancelling = busy === `co-${order.id}`;
+  const delivering = busy === `do-${order.id}`;
 
   const askToCancel = (event) => {
     event.stopPropagation();
@@ -16,6 +18,16 @@ function OrderRow({ order, busy, confirm, cancelOrder, openOrder }) {
       danger: true,
       confirm: "Cancel order",
       action: () => cancelOrder(order.id),
+    });
+  };
+
+  const askToDeliver = (event) => {
+    event.stopPropagation();
+    confirm({
+      title: "Mark as delivered?",
+      body: `Mark order #${label} as delivered? The buyer will have 48 hours to confirm receipt.`,
+      confirm: "Mark delivered",
+      action: () => deliverOrder(order.id),
     });
   };
 
@@ -40,11 +52,21 @@ function OrderRow({ order, busy, confirm, cancelOrder, openOrder }) {
       <td><Pill s={order.status} /></td>
       <td className="mono dim" style={{ fontSize: ".68rem" }}>{fmtDate(order.created_at)}</td>
       <td>
-        {CANCELLABLE.includes(order.status) ? (
-          <button type="button" className="btn b-red" disabled={cancelling} onClick={askToCancel}>
-            {cancelling ? "Cancelling…" : "Cancel"}
-          </button>
-        ) : <span className="dim" style={{ fontSize: ".68rem" }}>—</span>}
+        <div style={{ display: "flex", gap: 6, flexWrap: "wrap" }}>
+          {CANCELLABLE.includes(order.status) && (
+            <button type="button" className="btn b-red" disabled={cancelling} onClick={askToCancel}>
+              {cancelling ? "Cancelling…" : "Cancel"}
+            </button>
+          )}
+          {DELIVERABLE.includes(order.status) && (
+            <button type="button" className="btn b-green" disabled={delivering} onClick={askToDeliver}>
+              {delivering ? "Delivering…" : "Delivered"}
+            </button>
+          )}
+          {!CANCELLABLE.includes(order.status) && !DELIVERABLE.includes(order.status) && (
+            <span className="dim" style={{ fontSize: ".68rem" }}>—</span>
+          )}
+        </div>
       </td>
     </tr>
   );
@@ -239,6 +261,9 @@ function OrderDetails({ order, onClose, api, reloadOrders, cancelOrder, confirm 
                       {agents.map((agent) => <option key={agent.id} value={agent.id}>{agent.name} · {agent.phone || "No phone"}</option>)}
                     </select>
                     <button className="btn b-solid" disabled={busy || !agentId} onClick={assignAgent}>Assign agent & dispatch</button>
+                    {detail.status === "shipped" && (
+                      <button className="btn b-green" disabled={busy} onClick={markDelivered}>Mark delivered</button>
+                    )}
                   </div>
                 )}
                 {detail.status === "out_for_delivery" && (
@@ -315,7 +340,7 @@ function OrderDetails({ order, onClose, api, reloadOrders, cancelOrder, confirm 
 
 export default function Orders({
   filteredOrders = [], orderQ, setOrderQ,
-  cancelOrder, busy, reloadOrders, confirm, api,
+  cancelOrder, deliverOrder, busy, reloadOrders, confirm, api,
 }) {
   const [selectedOrder, setSelectedOrder] = useState(null);
 
@@ -353,6 +378,7 @@ export default function Orders({
                   busy={busy}
                   confirm={confirm}
                   cancelOrder={cancelOrder}
+                  deliverOrder={deliverOrder}
                   openOrder={setSelectedOrder}
                 />
               ))}
