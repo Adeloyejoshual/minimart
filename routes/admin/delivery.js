@@ -68,6 +68,29 @@ function isTransitionAllowed(fromStatus, toStatus, role = "admin") {
 }
 
 /**
+ * Runs a best-effort statement inside an open transaction.
+ *
+ * CockroachDB/Postgres abort the WHOLE transaction as soon as any statement
+ * fails ("current transaction is aborted, commands ignored until end of
+ * transaction block"). Swallowing the error with try/catch is not enough —
+ * every later query (and COMMIT) would still fail. Wrapping the statement in
+ * a SAVEPOINT lets us roll back just that statement and keep going.
+ */
+async function safeQuery(client, label, text, params = []) {
+  const sp = `sp_${label.replace(/[^a-z0-9_]/gi, "_")}`;
+  await client.query(`SAVEPOINT ${sp}`);
+  try {
+    const result = await client.query(text, params);
+    await client.query(`RELEASE SAVEPOINT ${sp}`);
+    return result;
+  } catch (err) {
+    await client.query(`ROLLBACK TO SAVEPOINT ${sp}`);
+    console.warn(`[admin/delivery] ${label} skipped:`, err.message);
+    return null;
+  }
+}
+
+/**
  * Marks sub-order as delivered and sets up 48-hour auto-confirm timer
  */
 async function markSubOrderDelivered(client, orderId, orderGroupId, adminId, fromStatus = "out_for_delivery") {
@@ -82,19 +105,17 @@ async function markSubOrderDelivered(client, orderId, orderGroupId, adminId, fro
     [orderId]
   );
 
-  try {
-    await client.query(
-      `INSERT INTO public.delivery_confirmations
-         (order_id, auto_confirm_at, created_at, updated_at)
-       VALUES ($1, $2, NOW(), NOW())
-       ON CONFLICT (order_id) DO UPDATE
-         SET auto_confirm_at = $2,
-             updated_at      = NOW()`,
-      [orderId, autoConfirmAt]
-    );
-  } catch (err) {
-    console.warn("[admin/delivery] delivery_confirmations insert/update omitted:", err.message);
-  }
+  await safeQuery(
+    client,
+    "delivery_confirmations upsert",
+    `INSERT INTO public.delivery_confirmations
+       (order_id, auto_confirm_at, created_at, updated_at)
+     VALUES ($1, $2, NOW(), NOW())
+     ON CONFLICT (order_id) DO UPDATE
+       SET auto_confirm_at = $2,
+           updated_at      = NOW()`,
+    [orderId, autoConfirmAt]
+  );
 
   await writeHistory(client, {
     orderId,
@@ -167,14 +188,15 @@ async function writeHistory(
   client,
   { orderId, orderGroupId, fromStatus, toStatus, adminId, note }
 ) {
-  await client.query(
+  // NOTE: column is `changed_by` (UUID) — NOT `changed_by_id`.
+  await safeQuery(
+    client,
+    "history insert",
     `INSERT INTO public.order_status_history
        (order_id, order_group_id, from_status, to_status,
-        changed_by_id, changed_by_role, note)
+        changed_by, changed_by_role, note)
      VALUES ($1, $2, $3, $4, $5, 'admin', $6)`,
-    [orderId, orderGroupId, fromStatus, toStatus, adminId, note]
-  ).catch((err) =>
-    console.warn("[admin/delivery] history insert failed:", err.message)
+    [orderId, orderGroupId, fromStatus, toStatus, adminId ?? null, note]
   );
 }
 
@@ -486,7 +508,8 @@ router.post("/:orderId/dispatch", async (req, res) => {
     console.error("[admin/delivery] POST /dispatch:", err.message);
     return res.status(500).json({
       success: false,
-      message: "Failed to dispatch order",
+      message: `Failed to dispatch order: ${err.message}`,
+      detail : err.message,
     });
   } finally {
     client.release();
@@ -539,8 +562,11 @@ router.post("/:orderId/delivered", async (req, res) => {
       order.status
     );
 
-    /* Update dispatch record with proof of delivery */
-    await client.query(
+    /* Update dispatch record with proof of delivery (may not exist when
+       admin marks a "shipped" order delivered without dispatching) */
+    await safeQuery(
+      client,
+      "dispatch delivered update",
       `UPDATE public.order_dispatches
        SET status             = 'delivered',
            delivered_at       = NOW(),
@@ -550,8 +576,6 @@ router.post("/:orderId/delivered", async (req, res) => {
            updated_at         = NOW()
        WHERE order_id = $4`,
       [recipientName ?? null, photoUrl ?? null, notes ?? null, orderId]
-    ).catch((err) =>
-      console.warn("[admin/delivery] dispatch delivered update failed:", err.message)
     );
 
     /* Recompute parent */
@@ -590,7 +614,8 @@ router.post("/:orderId/delivered", async (req, res) => {
     console.error("[admin/delivery] POST /delivered:", err.message);
     return res.status(500).json({
       success: false,
-      message: "Failed to mark order as delivered",
+      message: `Failed to mark order as delivered: ${err.message}`,
+      detail : err.message,
     });
   } finally {
     client.release();
@@ -653,7 +678,9 @@ router.post("/:orderId/failed", async (req, res) => {
     );
 
     /* Update dispatch record */
-    await client.query(
+    await safeQuery(
+      client,
+      "dispatch failed update",
       `UPDATE public.order_dispatches
        SET status         = 'failed',
            failed_at      = NOW(),
@@ -662,8 +689,6 @@ router.post("/:orderId/failed", async (req, res) => {
            updated_at     = NOW()
        WHERE order_id = $2`,
       [reason, orderId]
-    ).catch((err) =>
-      console.warn("[admin/delivery] dispatch failed update:", err.message)
     );
 
     /* History */
@@ -712,7 +737,8 @@ router.post("/:orderId/failed", async (req, res) => {
     console.error("[admin/delivery] POST /failed:", err.message);
     return res.status(500).json({
       success: false,
-      message: "Failed to record delivery failure",
+      message: `Failed to record delivery failure: ${err.message}`,
+      detail : err.message,
     });
   } finally {
     client.release();

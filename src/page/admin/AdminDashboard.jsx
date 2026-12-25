@@ -2,6 +2,7 @@
 
 import { useEffect, useState, useMemo, useCallback } from "react";
 import axios from "axios";
+import toast from "react-hot-toast";
 
 // ── Layout ────────────────────────────────────────────────────
 import Sidebar from "./adminlayout/Sidebar";
@@ -404,7 +405,11 @@ function useActions(api, reload) {
   const run = useCallback(async (key, fn) => {
     setBusy(key);
     try   { await fn(); }
-    catch (err) { console.error("[admin] action:", key, err.message); }
+    catch (err) {
+      const msg = err.response?.data?.message || err.response?.data?.error || err.message || "Action failed";
+      console.error("[admin] action:", key, msg);
+      toast.error(msg);
+    }
     finally    { setBusy(null); }
   }, []);
 
@@ -463,6 +468,7 @@ function useActions(api, reload) {
 
     deliverOrder: (id) => run(`do-${id}`, async () => {
       await api.post(`/delivery/${id}/delivered`, {});
+      toast.success("Order marked as delivered. Buyer has 48 hours to confirm receipt.");
       await reload.orders();
     }),
 
