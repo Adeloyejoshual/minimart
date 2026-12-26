@@ -14,6 +14,7 @@
 
 import { Resend } from "resend";
 import { pool }   from "../config/db.js";
+import { eligibleSql, unsubscribeUrl, unsubscribeHeaders } from "./emailPreferences.js";
 
 /* ════════════════════════════════════════════════════════════
    RESEND CLIENT  (lazy singleton)
@@ -57,7 +58,7 @@ const CFG = Object.freeze({
   MAX_RETRIES      : 2,
   RETRY_DELAY_MS   : 800,
   DRY_RUN          : process.env.NL_DRY_RUN === "true" || !IS_PROD,
-  UNSUBSCRIBE_PATH : "/settings/notifications",
+  UNSUBSCRIBE_PATH : "/unsubscribe",
   BROWSE_PATH      : "/browse",
   SELL_PATH        : "/sell",
 });
@@ -104,7 +105,9 @@ async function fetch50RandomSubscribers() {
     `SELECT u.id, u.email, u.name
      FROM   public.users u
      WHERE  u.email_verified = TRUE
+       AND  u.newsletter_opted_in = TRUE
        AND  u.status NOT IN ('banned', 'deleted', 'flagged')
+       AND  ${eligibleSql("u", "deals")}
        AND  NOT EXISTS (
          SELECT 1 FROM public.newsletter_logs nl
          WHERE  nl.user_id = u.id
@@ -124,6 +127,7 @@ async function fetchWeeklySubscribers(weekKey) {
      WHERE  u.newsletter_opted_in = TRUE
        AND  u.email_verified      = TRUE
        AND  u.status NOT IN ('banned', 'flagged', 'deleted')
+       AND  ${eligibleSql("u", "weekly_digest")}
        AND  NOT EXISTS (
          SELECT 1 FROM public.newsletter_logs nl
          WHERE  nl.user_id  = u.id
@@ -213,7 +217,7 @@ function buildAliExpressEmailHtml(subscriber, products) {
   const grid6    = products.slice(5, 11);
 
   const exploreUrl = `${FRONTEND_URL}/browse`;
-  const unsubUrl   = `${FRONTEND_URL}${CFG.UNSUBSCRIBE_PATH}`;
+  const unsubUrl   = subscriber?.unsubscribe_url || `${FRONTEND_URL}${CFG.UNSUBSCRIBE_PATH}`;
 
   /* Build Top 2x2 Mini Grid */
   const hero4Cards = hero4.map((p) => {
@@ -379,6 +383,7 @@ export async function sendWeeklyNewsletter() {
   let sent = 0, failed = 0;
 
   for (const subscriber of subscribers) {
+    subscriber.unsubscribe_url = unsubscribeUrl(subscriber.id, "weekly_digest");
     const html = buildAliExpressEmailHtml(subscriber, products);
 
     if (CFG.DRY_RUN || !resend) {
@@ -394,6 +399,7 @@ export async function sendWeeklyNewsletter() {
         reply_to: SUPPORT,
         subject: `🛍️ Your Weekly Digest on ${BRAND}`,
         html: html,
+        headers: unsubscribeHeaders(subscriber.id, "weekly_digest"),
       });
 
       if (error) throw new Error(error.message);
@@ -437,6 +443,7 @@ export async function send4DayDealNewsletter() {
   let failed = 0;
 
   for (const subscriber of subscribers) {
+    subscriber.unsubscribe_url = unsubscribeUrl(subscriber.id, "deals");
     const html = buildAliExpressEmailHtml(subscriber, products);
 
     if (CFG.DRY_RUN || !resend) {
@@ -453,10 +460,7 @@ export async function send4DayDealNewsletter() {
         reply_to: SUPPORT,
         subject: `🛒 Fresh deals picked for you on ${BRAND}`,
         html: html,
-        headers: {
-          "List-Unsubscribe": `<${FRONTEND_URL}${CFG.UNSUBSCRIBE_PATH}>`,
-          "Precedence": "bulk",
-        },
+        headers: unsubscribeHeaders(subscriber.id, "deals"),
       });
 
       if (error) throw new Error(error.message);

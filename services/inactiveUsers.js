@@ -21,6 +21,7 @@
 // ════════════════════════════════════════════════════════════
 
 import { Resend } from "resend";
+import { eligibleSql, unsubscribeUrl, unsubscribeHeaders } from "./emailPreferences.js";
 import { pool }   from "../config/db.js";
 
 /* ════════════════════════════════════════════════════════════
@@ -147,6 +148,7 @@ async function fetchIdleUsers(stage) {
        AND  u.status NOT IN ('banned', 'deleted', 'flagged')
        AND  u.last_login_at IS NOT NULL
        AND  u.last_login_at <= NOW() - INTERVAL '${stage.daysIdle} days'
+       AND  ${eligibleSql("u", "reminders")}
        AND  NOT EXISTS (
          SELECT 1 FROM public.inactive_user_logs il
          WHERE  il.user_id   = u.id
@@ -407,7 +409,7 @@ const STAGE_CONTENT = {
 function buildHtml(stageKey, user, stats) {
   const cfg       = STAGE_CONTENT[stageKey];
   const body      = cfg.getBody(user, stats);
-  const unsubUrl  = `${FRONTEND_URL}/settings/notifications`;
+  const unsubUrl  = unsubscribeUrl(user.id, "reminders");
   const ctaStyle  = S[cfg.ctaStyle] ?? S.ctaGreen;
 
   return `<!DOCTYPE html>
@@ -582,8 +584,8 @@ function buildText(stageKey, user, stats) {
     `── POST A FREE LISTING ──────────────────────────`,
     `  ${FRONTEND_URL}/sell`,
     ``,
-    `── MANAGE PREFERENCES ───────────────────────────`,
-    `  ${FRONTEND_URL}/settings/notifications`,
+    `── MANAGE PREFERENCES / UNSUBSCRIBE ─────────────`,
+    `  ${unsubscribeUrl(user.id, "reminders")}`,
     ``,
     `Questions? Contact us at ${SUPPORT}`,
     ``,
@@ -620,12 +622,9 @@ async function sendToOne(resend, user, stageKey, html, text) {
         subject  : cfg.subject,
         html,
         text,
-        headers  : {
+        headers  : unsubscribeHeaders(user.id, "reminders", {
           "X-Reengagement-Stage": stageKey,
-          "List-Unsubscribe"    : `<${FRONTEND_URL}/settings/notifications>`,
-          "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
-          "Precedence"          : "bulk",
-        },
+        }),
         tags: [
           { name: "category", value: "reengagement" },
           { name: "stage",    value: stageKey        },

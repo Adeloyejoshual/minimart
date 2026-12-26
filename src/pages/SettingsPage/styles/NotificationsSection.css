@@ -236,3 +236,17 @@
     font-size : 0.88rem;
   }
 }
+/* ── Link row (Email preferences) ── */
+.notif-dd__row--link {
+  text-decoration : none;
+  color           : inherit;
+  cursor          : pointer;
+  transition      : background var(--t1);
+}
+.notif-dd__row--link:hover { background: var(--bg); }
+.notif-dd__row-arrow {
+  font-size   : 1.4rem;
+  line-height : 1;
+  color       : var(--ink2);
+  padding     : 0 4px;
+}

@@ -6,6 +6,7 @@
 import express         from "express";
 import { pool }        from "../../config/db.js";
 import { verifyAdmin } from "./middleware.js";
+import { eligibleSql, unsubscribeStats } from "../../services/emailPreferences.js";
 import {
   sendTestDealNewsletter,
   send4DayDealNewsletter,
@@ -20,11 +21,15 @@ router.use(verifyAdmin);
 // ─────────────────────────────────────────────────────────────
 router.get("/stats", async (req, res) => {
   try {
-    const [totalSent, recent4Days, totalEligible, totalFailed] = await Promise.all([
+    const [totalSent, recent4Days, totalEligible, totalFailed, unsubs] = await Promise.all([
       pool.query(`SELECT COUNT(*)::int AS c FROM public.newsletter_logs WHERE status = 'sent'`),
       pool.query(`SELECT COUNT(*)::int AS c FROM public.newsletter_logs WHERE status = 'sent' AND sent_at >= NOW() - INTERVAL '4 days'`),
-      pool.query(`SELECT COUNT(*)::int AS c FROM public.users WHERE email_verified = TRUE AND status NOT IN ('banned','deleted','flagged')`),
+      pool.query(`SELECT COUNT(*)::int AS c FROM public.users u
+                  WHERE u.email_verified = TRUE AND u.newsletter_opted_in = TRUE
+                    AND u.status NOT IN ('banned','deleted','flagged')
+                    AND ${eligibleSql("u", "deals")}`),
       pool.query(`SELECT COUNT(*)::int AS c FROM public.newsletter_logs WHERE status = 'failed'`),
+      unsubscribeStats().catch(() => ({ by_category: {}, last_7_days: 0 })),
     ]);
 
     return res.json({
@@ -34,6 +39,7 @@ router.get("/stats", async (req, res) => {
         sent_last_4days: recent4Days.rows[0]?.c || 0,
         eligible_users : totalEligible.rows[0]?.c || 0,
         total_failed   : totalFailed.rows[0]?.c || 0,
+        unsubscribes   : unsubs,
       },
     });
   } catch (err) {
