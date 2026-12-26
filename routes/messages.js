@@ -8,6 +8,7 @@ import ffmpeg        from "fluent-ffmpeg";
 import ffmpegStatic  from "ffmpeg-static";
 import { pool }      from "../server.js";
 import { softAuth }  from "../middleware/auth.js";
+import { maybeSendChatMessageEmail, sendOfferDecisionEmail } from "../services/transactionalEmails.js";
 import {
   S3Client,
   PutObjectCommand,
@@ -809,6 +810,14 @@ router.post("/", softAuth, async (req, res) => {
 
     const full = await fetchFullMessage(client, rows[0].id);
     await client.query("COMMIT");
+
+    /* Email the other party if they're offline & haven't been emailed for this thread yet */
+    maybeSendChatMessageEmail({
+      threadId, senderId, messageId: rows[0].id, messageType,
+      preview: message ?? preview,
+      offer  : offerMeta ? { amount: offerMeta.amount, original_price: offerMeta.original_price, note: offerMeta.note } : null,
+    });
+
     return res.status(201).json(shapeMessage(full));
 
   } catch (err) {
@@ -872,6 +881,9 @@ router.patch("/:messageId/offer", softAuth, async (req, res) => {
 
     const full = await fetchFullMessage(client, updated[0].id);
     await client.query("COMMIT");
+
+    sendOfferDecisionEmail({ messageId, actorId: userId, status });
+
     return res.json(shapeMessage(full));
 
   } catch (err) {

@@ -23,6 +23,7 @@ import jwt         from "jsonwebtoken";
 import rateLimit   from "express-rate-limit";
 import { pool }    from "../config/db.js";
 import { writeAudit } from "../lib/audit.js";
+import { sendPasswordChangedAlert } from "../services/transactionalEmails.js";
 
 const router  = express.Router();
 const IS_PROD = process.env.NODE_ENV === "production";
@@ -260,6 +261,8 @@ router.post("/reset-password", resetLimiter, async (req, res, next) => {
     }).catch(console.error);
 
     console.log(`[resetPassword] ✓ complete  user=${userId}  ip=${ip}`);
+
+    sendPasswordChangedAlert({ userId, to: user.email, name: user.name, ip, via: "reset" });
 
     /* ── 13. Response ──
        ResetPassword.jsx destructures:

@@ -7,6 +7,7 @@
 import express from "express";
 import jwt from "jsonwebtoken";
 import { pool } from "../../config/db.js";
+import { sendNewReviewEmail } from "../../services/transactionalEmails.js";
 
 const router = express.Router();
 
@@ -164,6 +165,8 @@ router.post("/:idOrSlug/reviews", authenticate, async (req, res) => {
 
     await client.query(updateStatsQuery, [productId]);
     await client.query("COMMIT");
+
+    sendNewReviewEmail({ productId, reviewerId: userId, rating: numericRating, comment, table: "market.products" });
 
     return res.status(201).json({
       success: true,

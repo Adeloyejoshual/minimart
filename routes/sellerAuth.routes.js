@@ -40,6 +40,7 @@ import bcrypt   from "bcrypt";
 import jwt      from "jsonwebtoken";
 import { pool } from "../config/db.js";
 import { generateOTP, hashCode } from "../utils/token.js";
+import { sendPasswordChangedAlert } from "../services/transactionalEmails.js";
 import {
   sendVerificationCode,
   sendPasswordResetCode,
@@ -1066,6 +1067,8 @@ router.post("/reset-password", authLimiter, async (req, res) => {
     console.log(
       `${L("reset-password")} ✅ ${updated.id} hash_length=${updated.hash_length}`
     );
+
+    sendPasswordChangedAlert({ userId: updated.id, to: email_, ip: req.ip, via: "seller" });
 
     clearRateLimit(req);
 

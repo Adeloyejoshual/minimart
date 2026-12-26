@@ -21,6 +21,7 @@
 
 import express from "express";
 import { pool } from "../config/db.js";
+import { sendNewReviewEmail } from "../services/transactionalEmails.js";
 
 const router = express.Router();
 
@@ -920,6 +921,9 @@ router.post("/slug/:slug/reviews", async (req, res) => {
     );
 
     await client.query("COMMIT");
+
+    sendNewReviewEmail({ productId, reviewerId: user_id, rating: ratingNum, comment, table: "public.products" });
+
     return res.status(201).json(inserted[0]);
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});

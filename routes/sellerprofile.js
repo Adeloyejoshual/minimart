@@ -15,6 +15,7 @@
 import express  from "express";
 import jwt      from "jsonwebtoken";
 import { pool } from "../config/db.js";
+import { sendNewFollowerEmail } from "../services/transactionalEmails.js";
 
 const router = express.Router();
 
@@ -530,6 +531,8 @@ router.post("/:id/follow", requireAuth, async (req, res) => {
        WHERE  seller_id = $1`,
       [sellerId]
     );
+
+    if (rows.length) sendNewFollowerEmail({ sellerId, followerId });
 
     return res.status(rows.length ? 201 : 200).json({
       success        : true,

@@ -14,6 +14,8 @@ import { pool }  from "../config/db.js";
 import { writeAudit }                 from "../lib/audit.js";
 import { generateUniqueReferralCode } from "../lib/generateReferralCode.js";
 import { sendEmailOtp }               from "../lib/sendEmailOtp.js";
+import { maybeSendNewDeviceLoginEmail } from "../services/transactionalEmails.js";
+import { upsertSession }              from "./settings.js";
 
 const router  = express.Router();
 const IS_PROD = process.env.NODE_ENV === "production";
@@ -777,6 +779,10 @@ router.post("/login", authLimiter, async (req, res, next) => {
     const { password_hash: _ph, ...fullRow } = row;
     const publicUser = toPublicUser(fullRow);
     const token      = makeJwt(publicUser);
+
+    /* New-device alert must run BEFORE the session is recorded */
+    maybeSendNewDeviceLoginEmail({ userId: row.id, to: row.email, name: row.name, req })
+      .finally(() => upsertSession(row.id, token, req));
 
     writeAudit({
       actorId    : publicUser.id,

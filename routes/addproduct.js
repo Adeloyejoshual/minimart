@@ -40,6 +40,7 @@ import {
   updateSellerTrust,
 } from "../utils/listingUtils.js";
 import { createNotification }   from "../services/notifications.js";
+import { sendPromotionActiveEmail, sendListingLifecycleEmail } from "../services/transactionalEmails.js";
 import { getCategoriesHandler } from "../controllers/category.controller.js";
 import {
   generateBaseSlug,
@@ -1180,12 +1181,16 @@ const runProductInsert = async (client, p) => {
 /* ═══════════════════════════════════════════════════════════════
    NOTIFICATIONS
 ═══════════════════════════════════════════════════════════════ */
-const notifyListing = (sellerId, title, tier, finalStatus, activeUntil, trialInfo) => {
+const notifyListing = (sellerId, title, tier, finalStatus, activeUntil, trialInfo, productId = null) => {
   const needsVerification = finalStatus === "active_limited";
   const days              = daysUntilExpiry(activeUntil);
 
   if (needsVerification && tier === "unverified") {
     const remaining = trialInfo?.trial_remaining ?? 0;
+    sendListingLifecycleEmail({
+      sellerId, productId, title, event: "trial_published",
+      activeUntil, days, trialRemaining: remaining,
+    });
     createNotification({
       userId : sellerId,
       type   : "listing_limited",
@@ -1210,6 +1215,10 @@ const notifyListing = (sellerId, title, tier, finalStatus, activeUntil, trialInf
   if (finalStatus === "active") {
     const durationText =
       tier === "subscriber" && !activeUntil ? "permanently" : `for ${days} days`;
+    sendListingLifecycleEmail({
+      sellerId, productId, title, event: "published",
+      activeUntil, days: tier === "subscriber" && !activeUntil ? null : days,
+    });
     createNotification({
       userId : sellerId,
       type   : "listing_posted",
@@ -1815,7 +1824,7 @@ router.post(
 
         updateSellerTrust(sellerId).catch(() => {});
         trackTrending(product.id).catch(() => {});
-        notifyListing(sellerId, title, ctx.tier, finalStatus, activeUntil, trialInfo);
+        notifyListing(sellerId, title, ctx.tier, finalStatus, activeUntil, trialInfo, product.id);
       });
 
       const expiryDays        = daysUntilExpiry(activeUntil);
@@ -2412,6 +2421,11 @@ router.post("/products/:id/promote", authenticate, promoteLimiter, async (req, r
           title  : "Promotion Active 🚀",
           message: `Your listing is now promoted with the "${plan.name}" plan.`,
         }).catch(() => {});
+        sendPromotionActiveEmail({
+          sellerId, productId, planName: plan.name, amount: 0,
+          activeUntil: result.activeUntil ?? result.expiresAt ?? null,
+          needsVerification: !result.verified,
+        });
         writeAudit({
           actorId   : sellerId,
           action    : "promotion_free_activated",
@@ -2630,6 +2644,11 @@ router.get("/products/promotion/callback", async (req, res) => {
           title  : "Promotion Active 🚀",
           message: result.verified ? `Your listing is now promoted with the "${plan.name}" plan.` : "Your listing is promoted for 7 days. Verify your identity to extend it.",
         }).catch(() => {});
+        sendPromotionActiveEmail({
+          sellerId, productId, planName: plan.name, amount: Number(payment.amount),
+          activeUntil: result.activeUntil ?? result.expiresAt ?? null,
+          needsVerification: !result.verified, reference,
+        });
         writeAudit({ actorId: sellerId, action: "promotion_activated_via_callback", targetType: "payment", targetId: String(payment.id), metadata: { reference, source, status: "success" } }).catch(() => {});
       });
 
@@ -2771,6 +2790,11 @@ router.post(
           title  : "Payment Confirmed — Promotion Active 🚀",
           message: result.verified ? `Your listing is now promoted with the "${plan.name}" plan.` : "Your listing is promoted for 7 days. Verify your identity to make it permanent.",
         }).catch(() => {});
+        sendPromotionActiveEmail({
+          sellerId, productId, planName: plan.name, amount: Number(payment.amount),
+          activeUntil: result.activeUntil ?? result.expiresAt ?? null,
+          needsVerification: !result.verified, reference: payment.reference,
+        });
         writeAudit({ actorId: sellerId, action: "promotion_webhook_success", targetType: "payment", targetId: String(paymentId), metadata: { productId, planId, status: result.finalStatus } }).catch(() => {});
       });
 

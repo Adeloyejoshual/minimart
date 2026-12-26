@@ -7,6 +7,7 @@ import crypto    from "crypto";
 import { pool }  from "../config/db.js";
 import { authenticate } from "../middleware/auth.js";
 import { writeAudit }   from "../lib/audit.js";
+import { sendSpinPrizeEmail } from "../services/transactionalEmails.js";
 
 import {
   WHEEL_SEGMENTS,
@@ -563,6 +564,13 @@ router.post("/spin", authenticate, spinLimiter, async (req, res) => {
 
     await client.query("COMMIT");
     console.log(`[spinwheel] ✓ spin committed — ${result.label}`);
+
+    if (isWin) {
+      sendSpinPrizeEmail({
+        userId, label: result.label, type: result.type, value: result.value,
+        couponCode, expiresAt: result.type === "airtime" ? null : new Date(Date.now() + COUPON_EXPIRY_DAYS * 86_400_000),
+      });
+    }
 
     /* ── Remaining bonus spins (post-commit read) ── */
     let spinsRemaining = 0;

@@ -18,6 +18,9 @@
 import { randomUUID }           from "node:crypto";
 import { pool }                 from "../config/db.js";
 import { calculateDeliveryFee } from "./delivery.js";
+import { sendLowStockEmail }    from "./transactionalEmails.js";
+
+const LOW_STOCK_THRESHOLD = Number(process.env.LOW_STOCK_THRESHOLD ?? 3);
 
 const IS_DEV = process.env.NODE_ENV !== "production";
 
@@ -224,7 +227,7 @@ function calculateCouponDiscount(coupon, subtotal) {
 /* ════════════════════════════════════════════════════════════
    ATOMIC STOCK DECREMENT
 ════════════════════════════════════════════════════════════ */
-async function decrementStock(client, item) {
+async function decrementStock(client, item, lowStockHits = null) {
   if (!item.variant?.id) return;
 
   const qty = toNumber(item.qty);
@@ -253,6 +256,10 @@ async function decrementStock(client, item) {
   }
 
   devLog(`[orderService] ✓ Stock: variant=${item.variant.id} -${qty} remaining=${updated.stock}`);
+
+  if (lowStockHits && toNumber(updated.stock) <= LOW_STOCK_THRESHOLD) {
+    lowStockHits.push({ name: item.name, variantName: item.variant?.name ?? null, stock: toNumber(updated.stock) });
+  }
 }
 
 /* ════════════════════════════════════════════════════════════
@@ -474,6 +481,7 @@ export async function createOrderGroup({
 
     /* 6. Create orders + items + decrement stock */
     const createdOrders = [];
+    const lowStockBySeller = [];
 
     for (const [sellerId, sellerData] of sellerMap.entries()) {
       const { items: sellerItems, sellerName } = sellerData;
@@ -491,11 +499,14 @@ export async function createOrderGroup({
 
       const { rows: [order] } = await client.query(orderSql, orderParams);
 
+      const lowStockHits = [];
       for (const item of sellerItems) {
-        await decrementStock(client, item);
+        await decrementStock(client, item, lowStockHits);
         const insert = buildOrderItemInsert(itemCols, order.id, sellerId, item);
         await client.query(insert.sql, insert.params);
       }
+
+      if (lowStockHits.length) lowStockBySeller.push({ sellerId, items: lowStockHits });
 
       createdOrders.push({
         orderId: order.id, sellerId, sellerName,
@@ -516,6 +527,9 @@ export async function createOrderGroup({
     }
 
     await client.query("COMMIT");
+
+    /* Low-stock alerts to sellers (post-commit, fire & forget) */
+    for (const hit of lowStockBySeller) sendLowStockEmail(hit);
 
     /* 8. Invalidate coupon cache */
     if (redemption) {

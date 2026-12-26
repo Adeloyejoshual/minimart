@@ -32,6 +32,12 @@ import * as Sentry from "@sentry/node";
 import { pool }         from "../config/db.js";
 import { authenticate } from "../middleware/auth.js";
 import { writeAudit }   from "../lib/audit.js";
+import {
+  sendPasswordChangedAlert,
+  sendEmailChangedAlerts,
+  sendAccountDeletionScheduledEmail,
+  sendAccountRestoredEmail,
+} from "../services/transactionalEmails.js";
 
 const router  = express.Router();
 const IS_PROD = process.env.NODE_ENV === "production";
@@ -484,6 +490,11 @@ router.post(
         }).catch(() => {});
       });
 
+      sendPasswordChangedAlert({
+        userId, to: req.user?.email, name: req.user?.name,
+        ip, device: parseDeviceName(req.headers["user-agent"] ?? ""),
+      });
+
       return ok(res, {
         message: "Password updated. Other devices have been logged out.",
       });
@@ -556,6 +567,10 @@ router.patch(
           metadata   : { new_email: newEmail },
           ipAddress  : ip,
         }).catch(() => {});
+      });
+
+      sendEmailChangedAlerts({
+        name: req.user?.name, oldEmail: rows[0].email, newEmail, ip,
       });
 
       return ok(res, {
@@ -1351,6 +1366,11 @@ router.delete(
         }).catch(() => {});
       });
 
+      sendAccountDeletionScheduledEmail({
+        to: req.user?.email, name: req.user?.name,
+        scheduledAt, graceDays: DELETION_GRACE_DAYS,
+      });
+
       return ok(res, {
         message:
           `Your account has been scheduled for deletion. ` +
@@ -1477,6 +1497,8 @@ router.post(
           ipAddress  : ip,
         }).catch(() => {});
       });
+
+      sendAccountRestoredEmail({ to: req.user?.email, name: req.user?.name });
 
       return ok(res, {
         message:

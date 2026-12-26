@@ -14,6 +14,7 @@ import express  from "express";
 import axios    from "axios";
 import { pool } from "../../config/db.js";
 import authenticate from "../../middleware/auth.js";
+import { sendSubscriptionActiveEmail, sendSubscriptionChangeEmail } from "../../services/transactionalEmails.js";
 
 const router = express.Router();
 
@@ -491,6 +492,13 @@ router.post("/verify/paystack", authenticate, async (req, res) => {
     const planName  = planRows[0]?.name  ?? planSlug;
     const planBadge = planRows[0]?.badge ?? "";
 
+    /* Receipt email (fire & forget) */
+    sendSubscriptionActiveEmail({
+      userId, to: req.user?.email, name: req.user?.name,
+      planName, billingCycle: cycle, amount: amountKobo / 100,
+      expiresAt, reference, listingsLifted,
+    });
+
     res.json({
       message       : `${planBadge} Your ${planName} subscription is now active!`,
       plan          : planSlug,
@@ -530,7 +538,7 @@ router.post("/cancel", authenticate, async (req, res) => {
     const userId = req.user.id;
 
     const { rows: userRows } = await client.query(
-      `SELECT subscription_status, subscription_expires_at FROM users WHERE id = $1`,
+      `SELECT subscription_status, subscription_expires_at, subscription_plan FROM users WHERE id = $1`,
       [userId]
     );
 
@@ -568,6 +576,11 @@ router.post("/cancel", authenticate, async (req, res) => {
 
     await client.query("COMMIT");
 
+    sendSubscriptionChangeEmail({
+      userId, to: req.user?.email, name: req.user?.name, change: "cancelled",
+      planName: user.subscription_plan, expiresAt: user.subscription_expires_at,
+    });
+
     res.json({
       message  : "Your subscription has been cancelled. You will retain access until it expires.",
       expiresAt: user.subscription_expires_at,
@@ -594,7 +607,7 @@ router.post("/toggle-auto-renew", authenticate, async (req, res) => {
       return res.status(400).json({ message: "autoRenew must be a boolean (true or false)." });
 
     const { rows: userRows } = await client.query(
-      `SELECT subscription_status, subscription_expires_at FROM users WHERE id = $1`,
+      `SELECT subscription_status, subscription_expires_at, subscription_plan FROM users WHERE id = $1`,
       [userId]
     );
 
@@ -624,6 +637,12 @@ router.post("/toggle-auto-renew", authenticate, async (req, res) => {
     );
 
     await client.query("COMMIT");
+
+    sendSubscriptionChangeEmail({
+      userId, to: req.user?.email, name: req.user?.name,
+      change: autoRenew ? "auto_renew_on" : "auto_renew_off",
+      planName: userRows[0]?.subscription_plan, expiresAt: userRows[0]?.subscription_expires_at,
+    });
 
     res.json({
       message: autoRenew
