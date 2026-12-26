@@ -3,6 +3,7 @@ import express from "express";
 import { pool } from "../../config/db.js";
 import { verifyAdmin } from "./middleware.js";
 import { sendShipmentNotifications } from "../../services/orderShipNotification.js";
+import { sendCancelledNotifications } from "../../services/orderDeliveryNotification.js";
 import { syncShippedOrderToDelivery } from "../../services/deliveryIntegration.js";
 import { bulkAdvance, BULK_ACTIONS } from "../../services/adminOrderTransitions.js";
 import { withTimeout, summarizeEmails } from "../../services/emailDelivery.js";
@@ -409,6 +410,7 @@ router.patch("/:id/status", async (req, res) => {
 router.post("/:id/cancel", async (req, res) => {
   const { id } = req.params;
   if (!UUID_RE.test(id)) return res.status(404).json({ error: "Order not found" });
+  const reason = (req.body?.reason ?? req.body?.note ?? "").trim() || null;
 
   let client;
   try {
@@ -441,8 +443,8 @@ router.post("/:id/cancel", async (req, res) => {
       `INSERT INTO public.order_status_history
          (order_id, order_group_id, from_status, to_status,
           changed_by, changed_by_role, note)
-       VALUES ($1, $2, $3, 'cancelled', $4, 'admin', 'Cancelled by admin')`,
-      [id, order.order_group_id, order.status, req.admin?.id ?? null]
+       VALUES ($1, $2, $3, 'cancelled', $4, 'admin', $5)`,
+      [id, order.order_group_id, order.status, req.admin?.id ?? null, reason ? `Cancelled by admin: ${reason}` : "Cancelled by admin"]
     );
 
     await client.query(
@@ -464,7 +466,24 @@ router.post("/:id/cancel", async (req, res) => {
     }
 
     await client.query("COMMIT");
-    res.json({ success: true });
+
+    /* Email buyer + seller (bounded wait so the admin sees the outcome) */
+    const notifications = await withTimeout(
+      sendCancelledNotifications({
+        orderId     : id,
+        orderGroupId: order.order_group_id,
+        reason,
+        cancelledBy : "admin",
+      }).catch((err) => ({ ok: false, error: err.message, emails: null })),
+      NOTIFY_WAIT_MS,
+      { ok: false, pending: true, emails: null }
+    );
+
+    res.json({
+      success: true,
+      message: `Order cancelled. ${summarizeEmails(notifications)}`,
+      notifications,
+    });
   } catch (err) {
     await client?.query("ROLLBACK").catch(() => {});
     console.error("[admin/orders] cancel:", err.message);

@@ -7,6 +7,7 @@
 import express from "express";
 import { pool } from "../../config/db.js";
 import { verifyAdmin } from "./middleware.js";
+import { sendSupportUpdateEmail } from "../../services/notificationService.js";
 
 const router = express.Router();
 
@@ -25,6 +26,11 @@ function paginate(page = 1, limit = 20) {
   return { page: p, limit: l, offset };
 }
 
+const APP_URL = process.env.APP_URL || "https://www.loemart.com";
+
+/* In-app support notification + email.
+   The email is deferred until the surrounding transaction COMMITs
+   (we hook client.query so a ROLLBACK never produces a stray email). */
 async function notifyUser(client, {
   userId,
   type,
@@ -32,6 +38,7 @@ async function notifyUser(client, {
   message,
   referenceId   = null,
   referenceType = null,
+  excerpt       = null,
 }) {
   await client.query(
     `INSERT INTO public.support_notifications
@@ -39,6 +46,58 @@ async function notifyUser(client, {
      VALUES ($1, $2, $3, $4, $5, $6)`,
     [userId, type, title, message, referenceId, referenceType]
   );
+
+  if (!userId) return;
+  const { rows: [u] } = await client
+    .query("SELECT name, email FROM public.users WHERE id = $1", [userId])
+    .catch(() => ({ rows: [] }));
+  if (!u?.email) return;
+
+  const reference = /\b([A-Z]{2,5}-[A-Z0-9-]+)\b/.exec(message || "")?.[1] ?? null;
+  const link = referenceType === "ticket" && referenceId
+    ? `${APP_URL}/support/tickets/${referenceId}`
+    : `${APP_URL}/support`;
+
+  const send = () =>
+    sendSupportUpdateEmail({ to: u.email, name: u.name, title, message, reference, link, excerpt })
+      .catch((err) => console.warn(`[admin/support] ${type} email failed:`, err.message));
+
+  deferUntilCommit(client, send);
+}
+
+/* Queue fn to run right after this client's next successful COMMIT.
+   The patch is removed again on COMMIT / ROLLBACK / release so the pooled
+   client goes back to the pool untouched. */
+function deferUntilCommit(client, fn) {
+  if (!client.__afterCommit) {
+    const queue        = [];
+    const origQuery    = client.query;
+    const origRelease  = client.release;
+    const restore = () => {
+      client.query   = origQuery;
+      client.release = origRelease;
+      delete client.__afterCommit;
+    };
+    client.__afterCommit = queue;
+    client.query = async function (...args) {
+      const result = await origQuery.apply(this, args);
+      const sql = typeof args[0] === "string" ? args[0] : args[0]?.text;
+      if (typeof sql === "string" && /^\s*COMMIT\b/i.test(sql)) {
+        const jobs = queue.splice(0);
+        restore();
+        for (const job of jobs) { try { job(); } catch { /* ignore */ } }
+      } else if (typeof sql === "string" && /^\s*ROLLBACK\b/i.test(sql)) {
+        queue.length = 0;
+        restore();
+      }
+      return result;
+    };
+    client.release = function (...args) {
+      restore();
+      return origRelease.apply(this, args);
+    };
+  }
+  client.__afterCommit.push(fn);
 }
 
 async function logActivity(client, {
@@ -485,6 +544,7 @@ router.post("/tickets/:id/reply", async (req, res) => {
         message:       `Support has replied to your ticket ${ticket.ticket_number}. Please review and respond.`,
         referenceId:   ticket.id,
         referenceType: "ticket",
+        excerpt:       message.trim().slice(0, 600),
       });
     }
 

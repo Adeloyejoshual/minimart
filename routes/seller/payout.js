@@ -3,6 +3,7 @@
 import express      from "express";
 import { pool }     from "../../server.js";
 import authenticate from "../../middleware/auth.js";
+import { sendWithdrawalStatusEmail } from "../../services/notificationService.js";
 import {
   calculateWithdrawalFees,
   feeScheduleLabel,
@@ -685,6 +686,17 @@ router.post("/withdraw", ...guard, async (req, res) => {
         [flwResult.flw_transfer_id, txRef]
       );
 
+      // ── Email seller: request received / processing ───
+      sendWithdrawalStatusEmail({
+        to:            req.sellerUser?.email ?? req.user?.email,
+        name:          req.vendor.store_name,
+        amount:        parsedAmount,
+        status:        "processing",
+        reference:     txRef,
+        bankName:      wallet.bank_name,
+        accountNumber: wallet.account_number,
+      }).catch((err) => console.warn("[withdraw] processing email failed:", err.message));
+
       return res.status(201).json({
         success: true,
         message: "Withdrawal initiated successfully",
@@ -737,6 +749,17 @@ router.post("/withdraw", ...guard, async (req, res) => {
          WHERE tx_ref  = $2`,
         [`Withdrawal failed: ${flwErr.message}`, txRef]
       );
+
+      sendWithdrawalStatusEmail({
+        to:            req.sellerUser?.email ?? req.user?.email,
+        name:          req.vendor.store_name,
+        amount:        parsedAmount,
+        status:        "failed",
+        reference:     txRef,
+        bankName:      wallet.bank_name,
+        accountNumber: wallet.account_number,
+        reason:        flwErr.message,
+      }).catch((err) => console.warn("[withdraw] failed email failed:", err.message));
 
       return res.status(502).json({
         success: false,

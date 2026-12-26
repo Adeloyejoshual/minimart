@@ -5,6 +5,7 @@ import axios                from "axios";
 import crypto               from "crypto";
 import { pool }             from "../server.js";
 import { authenticate }     from "../middleware/auth.js";
+import { sendStoreStatusEmail } from "../services/notificationService.js";
 import { v2 as cloudinary } from "cloudinary";
 import streamifier          from "streamifier";
 
@@ -603,7 +604,7 @@ router.post(
 
       // ── Vendor must exist and be pending ─────────────
       const { rows } = await client.query(
-        `SELECT id, status FROM market.vendors WHERE user_id = $1`,
+        `SELECT id, status, store_name FROM market.vendors WHERE user_id = $1`,
         [req.user.id]
       );
 
@@ -797,6 +798,14 @@ router.post(
         vendor.id, "pending", "under_review",
         req.user.id, "NIN verification submitted"
       );
+
+      /* "Application received" email (fire & forget) */
+      sendStoreStatusEmail({
+        to:        req.user.email,
+        name:      req.user.name,
+        storeName: vendor.store_name,
+        status:    "under_review",
+      }).catch((err) => console.warn("[verify] under_review email failed:", err.message));
 
       return res.json({
         success: true,

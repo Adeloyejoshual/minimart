@@ -720,34 +720,142 @@ export const sendIdentityStatusEmail = async ({ to, name, status, reason }) => {
 
 export const sendStoreStatusEmail = async ({ to, name, storeName, status, reason }) => {
   if (!to) return null;
-  const safeName = esc(name || "there");
-  const safeStore = esc(storeName);
-  const approved  = status === "approved";
+  const safeName  = esc(name || "there");
+  const safeStore = esc(storeName || "your store");
+
+  const COPY = {
+    under_review: { title: "Store Under Review",  tone: "info",    text: `Your store <strong>${safeStore}</strong> is now being reviewed by our team. We will email you as soon as a decision is made.`, cta: ["Open Seller Dashboard", `${APP_URL}/seller/dashboard`] },
+    approved:     { title: "Store Approved",      tone: "success", text: `Your store <strong>${safeStore}</strong> has been approved. You can now start listing products.`, cta: ["Open Store Dashboard", `${APP_URL}/seller/dashboard`] },
+    active:       { title: "Store Activated",     tone: "success", text: `Your store <strong>${safeStore}</strong> is now live on ${BRAND}. Buyers can see and purchase your products.`, cta: ["Open Store Dashboard", `${APP_URL}/seller/dashboard`] },
+    rejected:     { title: "Store Not Approved",  tone: "error",   text: `Your store <strong>${safeStore}</strong> was not approved.`, cta: ["Update & Resubmit", `${APP_URL}/seller/store/edit`] },
+    suspended:    { title: "Store Suspended",     tone: "error",   text: `Your store <strong>${safeStore}</strong> has been suspended. Your products are hidden from buyers until the issue is resolved.`, cta: ["Contact Support", `mailto:${SUPPORT}`] },
+  };
+  const c = COPY[status] ?? { title: `Store ${status}`, tone: "info", text: `The status of your store <strong>${safeStore}</strong> changed to <strong>${esc(status)}</strong>.`, cta: ["Open Seller Dashboard", `${APP_URL}/seller/dashboard`] };
 
   return sendEmail({
     to,
-    subject: `Your store "${storeName}" has been ${status}`,
+    subject: `${c.title} — "${storeName || "your store"}"`,
     html: layout({
-      title: `Store ${status}`,
+      title: c.title,
       body: `
-        ${h1(approved ? "Store Approved" : "Store Rejected")}
+        ${h1(c.title)}
         ${p(`Hi ${safeName},`)}
-        ${p(
-          approved
-            ? `Your store <strong>${safeStore}</strong> has been approved. You can now start listing products.`
-            : `Your store <strong>${safeStore}</strong> was not approved.`
-        )}
-        ${reason ? alertBox(approved ? "success" : "error", `<strong>Reason:</strong> ${esc(reason)}`) : ""}
-        ${btn(
-          approved ? `${APP_URL}/seller/dashboard` : `${APP_URL}/seller/store/edit`,
-          approved ? "Open Store Dashboard" : "Update & Resubmit"
-        )}
+        ${p(c.text)}
+        ${reason ? alertBox(c.tone, `<strong>Reason:</strong> ${esc(reason)}`) : ""}
+        ${btn(c.cta[1], c.cta[0])}
       `,
     }),
     text: [
       `Hi ${name || "there"},`,
-      `Your store "${storeName}" has been ${status}.`,
+      `${c.title}: your store "${storeName || "your store"}" is now ${status}.`,
       reason ? `Reason: ${reason}` : "",
+    ].filter(Boolean).join("\n"),
+  });
+};
+
+/**
+ * Sent to the SELLER when an admin approves / rejects / pauses / removes a listing.
+ */
+export const sendProductStatusEmail = async ({ to, name, productName, status, reason }) => {
+  if (!to) return null;
+  const safeName = esc(name || "there");
+  const safeProd = esc(productName || "your product");
+
+  const COPY = {
+    approved: { title: "Listing Approved",  tone: "success", text: `Your listing <strong>${safeProd}</strong> has been approved and is now visible to buyers.` },
+    rejected: { title: "Listing Rejected",  tone: "error",   text: `Your listing <strong>${safeProd}</strong> was not approved. Please review the reason below, update the listing and resubmit.` },
+    paused:   { title: "Listing Paused",    tone: "warning", text: `Your listing <strong>${safeProd}</strong> has been paused by our team and is temporarily hidden from buyers.` },
+    resumed:  { title: "Listing Resumed",   tone: "success", text: `Your listing <strong>${safeProd}</strong> is live again and visible to buyers.` },
+    removed:  { title: "Listing Removed",   tone: "error",   text: `Your listing <strong>${safeProd}</strong> has been removed from ${BRAND}.` },
+    flagged:  { title: "Listing Flagged",   tone: "warning", text: `Your listing <strong>${safeProd}</strong> has been flagged for review. It may be hidden until the review is complete.` },
+  };
+  const c = COPY[status] ?? { title: `Listing ${status}`, tone: "info", text: `The status of your listing <strong>${safeProd}</strong> changed to <strong>${esc(status)}</strong>.` };
+
+  return sendEmail({
+    to,
+    subject: `${c.title}: ${productName || "your product"}`,
+    html: layout({
+      title: c.title,
+      body: `
+        ${h1(c.title)}
+        ${p(`Hi ${safeName},`)}
+        ${p(c.text)}
+        ${reason ? alertBox(c.tone, `<strong>Reason:</strong> ${esc(reason)}`) : ""}
+        ${btn(`${APP_URL}/seller/products`, "Manage My Listings")}
+      `,
+    }),
+    text: [
+      `Hi ${name || "there"},`,
+      `${c.title}: "${productName || "your product"}".`,
+      reason ? `Reason: ${reason}` : "",
+    ].filter(Boolean).join("\n"),
+  });
+};
+
+/**
+ * Sent to a USER when an admin bans or reinstates their account.
+ */
+export const sendAccountStatusEmail = async ({ to, name, status, reason }) => {
+  if (!to) return null;
+  const safeName = esc(name || "there");
+  const banned   = status === "banned";
+
+  return sendEmail({
+    to,
+    subject: banned ? `Your ${BRAND} account has been suspended` : `Your ${BRAND} account has been reinstated`,
+    html: layout({
+      title: banned ? "Account Suspended" : "Account Reinstated",
+      body: `
+        ${h1(banned ? "Account Suspended" : "Welcome back!")}
+        ${p(`Hi ${safeName},`)}
+        ${p(banned
+          ? `Your ${BRAND} account has been suspended and you will not be able to sign in, buy or sell until it is reviewed.`
+          : `Your ${BRAND} account has been reinstated. You can sign in and continue buying and selling.`)}
+        ${reason ? alertBox(banned ? "error" : "success", `<strong>Reason:</strong> ${esc(reason)}`) : ""}
+        ${banned
+          ? p(`If you believe this is a mistake, reply to this email or contact <a href="mailto:${SUPPORT}">${SUPPORT}</a>.`)
+          : btn(APP_URL, `Open ${BRAND}`)}
+      `,
+    }),
+    text: [
+      `Hi ${name || "there"},`,
+      banned ? `Your ${BRAND} account has been suspended.` : `Your ${BRAND} account has been reinstated.`,
+      reason ? `Reason: ${reason}` : "",
+    ].filter(Boolean).join("\n"),
+  });
+};
+
+/**
+ * Generic support-centre update (ticket reply / status / dispute / appeal).
+ * `reference` is the human-readable number (e.g. TCK-1234), `link` is the
+ * in-app page the user should open.
+ */
+export const sendSupportUpdateEmail = async ({ to, name, title, message, reference, link, excerpt }) => {
+  if (!to) return null;
+  const safeName = esc(name || "there");
+  const safeTitle= esc(title || "Support update");
+  const href     = link || `${APP_URL}/support`;
+
+  return sendEmail({
+    to,
+    subject: reference ? `${title} — ${reference}` : title,
+    html: layout({
+      title: safeTitle,
+      body: `
+        ${h1(safeTitle)}
+        ${p(`Hi ${safeName},`)}
+        ${p(esc(message || ""))}
+        ${reference ? infoRow("Reference", esc(reference)) : ""}
+        ${excerpt ? alertBox("info", `<strong>Message from support:</strong><br/>${esc(excerpt)}`) : ""}
+        ${btn(href, "Open Support Centre")}
+      `,
+    }),
+    text: [
+      `Hi ${name || "there"},`,
+      message || "",
+      reference ? `Reference: ${reference}` : "",
+      excerpt ? `Message from support: ${excerpt}` : "",
+      href,
     ].filter(Boolean).join("\n"),
   });
 };
@@ -973,40 +1081,54 @@ export const sendOrderStatusEmail = async ({ to, name, orderId, status, message 
 /**
  * Withdrawal status update.
  */
-export const sendWithdrawalStatusEmail = async ({ to, name, amount, status, reference, bankName, accountNumber }) => {
+export const sendWithdrawalStatusEmail = async ({ to, name, amount, status, reference, bankName, accountNumber, reason }) => {
   if (!to) return null;
 
   const safeName = esc(name || "there");
   const amtFmt   = fmtAmount(amount);
-  const approved = ["approved", "completed", "success", "successful"].includes(String(status || "").toLowerCase());
+  const key      = String(status || "").toLowerCase();
+
+  const COPY = {
+    processing: { heading: "Withdrawal Request Received", line: "We have received your withdrawal request and the transfer is now being processed.", tone: "info",    note: "Transfers usually arrive within minutes, but can take up to 24 hours depending on your bank. We will email you if anything changes." },
+    pending:    { heading: "Withdrawal Pending Review",   line: "Your withdrawal request has been received and is awaiting review.",            tone: "info",    note: "You will get another email as soon as it is approved or rejected." },
+    approved:   { heading: "Withdrawal Approved",         line: "Your withdrawal request has been approved and the transfer has been initiated.", tone: "success", note: "Funds should reflect in your bank account within a few minutes." },
+    completed:  { heading: "Withdrawal Successful",       line: "Your withdrawal has been processed successfully.",                          tone: "success", note: "Funds should reflect in your bank account within a few minutes." },
+    success:    { heading: "Withdrawal Successful",       line: "Your withdrawal has been processed successfully.",                          tone: "success", note: "Funds should reflect in your bank account within a few minutes." },
+    successful: { heading: "Withdrawal Successful",       line: "Your withdrawal has been processed successfully.",                          tone: "success", note: "Funds should reflect in your bank account within a few minutes." },
+    rejected:   { heading: "Withdrawal Rejected",         line: "Your withdrawal request was rejected.",                                     tone: "error",   note: "The amount has been returned to your wallet balance. Contact support if you believe this is an error." },
+    failed:     { heading: "Withdrawal Failed",           line: "We could not complete the transfer to your bank.",                           tone: "error",   note: "The amount has been returned to your wallet balance. Please check your bank details and try again, or contact support." },
+    cancelled:  { heading: "Withdrawal Cancelled",        line: "Your withdrawal request has been cancelled.",                                tone: "warning", note: "The amount has been returned to your wallet balance." },
+  };
+  const c = COPY[key] ?? { heading: `Withdrawal ${esc(status)}`, line: `Your withdrawal request is now ${esc(status)}.`, tone: "info", note: "" };
+  const boxTone = c.tone === "success" ? "success" : c.tone === "error" ? "danger" : "neutral";
 
   return sendEmail({
     to,
-    subject: `Withdrawal ${status} — ${amtFmt}`,
+    subject: `${c.heading} — ${amtFmt}`,
     html: layout({
-      title: `Withdrawal ${status}`,
+      title: c.heading,
       body: `
-        ${h1(approved ? "Withdrawal Successful" : `Withdrawal ${esc(status)}`)}
+        ${h1(c.heading)}
         ${p(`Hi ${safeName},`)}
-        ${p(`Your withdrawal request has been ${approved ? "processed successfully" : esc(status)}.`)}
+        ${p(c.line)}
 
-        ${amountBox(amount, "Amount", approved ? "success" : "danger")}
+        ${amountBox(amount, "Amount", boxTone)}
 
         ${bankName ? infoRow("Bank", bankName) : ""}
         ${accountNumber ? infoRow("Account", `••••${String(accountNumber).slice(-4)}`) : ""}
         ${reference ? infoRow("Reference", reference) : ""}
 
-        ${approved
-          ? alertBox("success", "Funds should reflect in your bank account within a few minutes.")
-          : alertBox("error", "Contact support if you believe this is an error.")
-        }
+        ${reason ? alertBox(c.tone, `<strong>Reason:</strong> ${esc(reason)}`) : ""}
+        ${c.note ? alertBox(c.tone, c.note) : ""}
 
         ${btn(`${APP_URL}/seller/wallet`, "View Wallet")}
       `,
     }),
     text: [
       `Hi ${name || "there"},`,
-      `Withdrawal of ${amtFmt} — ${status}.`,
+      `${c.heading}: ${amtFmt}.`,
+      c.line,
+      reason ? `Reason: ${reason}` : "",
       reference ? `Reference: ${reference}` : "",
     ].filter(Boolean).join("\n"),
   });

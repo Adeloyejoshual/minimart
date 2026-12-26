@@ -3,6 +3,7 @@
 import express         from "express";
 import { pool }        from "../../server.js";
 import { verifyAdmin } from "./middleware.js";
+import { sendStoreStatusEmail, sendNotification } from "../../services/notificationService.js";
 
 const router = express.Router();
 
@@ -327,6 +328,31 @@ router.patch("/:id/status", verifyAdmin, async (req, res) => {
     );
 
     await client.query("COMMIT");
+
+    // ── Notify seller (in-app + email, fire & forget) ─────
+    const TITLES = {
+      under_review: "Store under review",
+      approved:     "Store approved",
+      active:       "Store activated",
+      rejected:     "Store not approved",
+      suspended:    "Store suspended",
+    };
+    sendNotification({
+      userId:   current.user_id,
+      userType: "seller",
+      type:     `store_${status}`,
+      title:    TITLES[status] ?? `Store ${status}`,
+      message:  `Your store "${current.store_name}" is now ${status}.${reason ? ` Reason: ${reason}` : ""}`,
+      metadata: { vendor_id: id, status, reason: reason ?? null },
+    }).catch((err) => console.warn("[admin/vendors] in-app notif failed:", err.message));
+
+    sendStoreStatusEmail({
+      to:        current.email,
+      name:      current.name,
+      storeName: current.store_name,
+      status,
+      reason:    reason ?? null,
+    }).catch((err) => console.warn("[admin/vendors] status email failed:", err.message));
 
     return res.json({
       success:    true,
