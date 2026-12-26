@@ -349,6 +349,64 @@ export default function PostAds() {
   const [scanResult, setScanResult] = useState(null);
   const [scanDone,   setScanDone]   = useState(false);
 
+  const [boldTarget, setBoldTarget] = useState(null); // { type: 'desc' } | { type: 'feature', index: number } | null
+  const [boldActive, setBoldActive] = useState(false);
+
+  const toggleBoldAt = useCallback((target) => {
+    const t = target || boldTarget;
+    if (!t) return;
+    const el = t.type === "desc"
+      ? document.getElementById("pa-desc")
+      : document.getElementById(`pa-feature-${t.index}`);
+    if (!el) return;
+    const value = t.type === "desc" ? description : (keyFeatures[t.index] || "");
+    const start = el.selectionStart ?? value.length;
+    const end   = el.selectionEnd ?? value.length;
+    const selected = value.slice(start, end) || "bold text";
+    const isWrapped =
+      start >= 2 &&
+      value.slice(start - 2, start) === "**" &&
+      value.slice(end, end + 2) === "**";
+    const rawNext = isWrapped
+      ? value.slice(0, start - 2) + selected + value.slice(end + 2)
+      : value.slice(0, start) + `**${selected}**` + value.slice(end);
+    const next = t.type === "desc" ? rawNext.slice(0, MAX_DESC_LEN) : rawNext;
+
+    if (t.type === "desc") {
+      setDescription(next);
+    } else {
+      updateList(setKeyFeatures, t.index, next);
+    }
+
+    setBoldActive(!isWrapped);
+    requestAnimationFrame(() => {
+      el.focus();
+      if (isWrapped) {
+        el.setSelectionRange(start - 2, end - 2);
+      } else {
+        el.setSelectionRange(start + 2, start + 2 + selected.length);
+      }
+    });
+  }, [boldTarget, description, keyFeatures]);
+
+  const handleFieldSelect = useCallback((target, el) => {
+    if (!el) return;
+    const start = el.selectionStart ?? 0;
+    const end   = el.selectionEnd ?? 0;
+    if (end > start) {
+      const value = el.value || "";
+      const isWrapped =
+        start >= 2 &&
+        value.slice(start - 2, start) === "**" &&
+        value.slice(end, end + 2) === "**";
+      setBoldTarget(target);
+      setBoldActive(isWrapped);
+    } else {
+      setBoldTarget(null);
+      setBoldActive(false);
+    }
+  }, []);
+
   const filledImages   = useMemo(() => images.filter(Boolean), [images]);
   const activeCategory = selectedCategory;
 
@@ -730,26 +788,9 @@ export default function PostAds() {
                         className="pa-mini-btn"
                         title="Bold selected text (Ctrl+B / Cmd+B)"
                         style={{ fontWeight: 700, padding: "2px 8px", fontSize: 12 }}
-                        onClick={() => {
-                          const el = document.getElementById("pa-desc");
-                          if (!el) return;
-                          const start = el.selectionStart;
-                          const end = el.selectionEnd;
-                          const selected = description.slice(start, end) || "bold text";
-                          const isWrapped =
-                            start >= 2 &&
-                            description.slice(start - 2, start) === "**" &&
-                            description.slice(end, end + 2) === "**";
-                          const next = isWrapped
-                            ? description.slice(0, start - 2) + selected + description.slice(end + 2)
-                            : (description.slice(0, start) + `**${selected}**` + description.slice(end)).slice(0, MAX_DESC_LEN);
-                          setDescription(next);
-                          requestAnimationFrame(() => {
-                            el.focus();
-                            if (isWrapped) el.setSelectionRange(start - 2, end - 2);
-                            else el.setSelectionRange(start + 2, start + 2 + selected.length);
-                          });
-                        }}
+                        onPointerDown={(e) => e.preventDefault()}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => toggleBoldAt({ type: "desc" })}
                       >
                         B
                       </button>
@@ -758,20 +799,16 @@ export default function PostAds() {
                       id="pa-desc"
                       className="pa-textarea pa-textarea--large"
                       rows={10}
-                      placeholder="Describe your product in detail... (Use **text** or Ctrl+B for bold)"
+                      placeholder="Describe your product in detail... (Select text to bold or use **text**)"
                       value={description}
                       maxLength={MAX_DESC_LEN}
                       onChange={(e) => setDescription(e.target.value)}
+                      onSelect={(e) => handleFieldSelect({ type: "desc" }, e.target)}
+                      onBlur={() => setTimeout(() => setBoldTarget(null), 150)}
                       onKeyDown={(e) => {
                         if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
                           e.preventDefault();
-                          const el = e.target;
-                          const start = el.selectionStart;
-                          const end = el.selectionEnd;
-                          const selected = description.slice(start, end) || "bold text";
-                          const next = (description.slice(0, start) + `**${selected}**` + description.slice(end)).slice(0, MAX_DESC_LEN);
-                          setDescription(next);
-                          requestAnimationFrame(() => { el.setSelectionRange(start + 2, start + 2 + selected.length); });
+                          toggleBoldAt({ type: "desc" });
                         }
                       }}
                       onPaste={(e) => {
@@ -792,15 +829,24 @@ export default function PostAds() {
                   </div>
 
                   <div className="pa-field">
-                    <label className="pa-label">Key Features <span className="pa-label-hint">{keyFeatures.filter(Boolean).length}/{MAX_FEATURES} · Use **text** for bold</span></label>
+                    <label className="pa-label">Key Features <span className="pa-label-hint">{keyFeatures.filter(Boolean).length}/{MAX_FEATURES} · Select text to bold</span></label>
                     <div className="pa-list-wrap">
                       {keyFeatures.map((item, i) => (
                         <div className="pa-list-row" key={i}>
                           <input
+                            id={`pa-feature-${i}`}
                             className="pa-mini-input"
                             value={item}
                             placeholder='e.g. "**5000 mAh** battery"'
                             onChange={(e) => updateList(setKeyFeatures, i, e.target.value)}
+                            onSelect={(e) => handleFieldSelect({ type: "feature", index: i }, e.target)}
+                            onBlur={() => setTimeout(() => setBoldTarget(null), 150)}
+                            onKeyDown={(e) => {
+                              if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
+                                e.preventDefault();
+                                toggleBoldAt({ type: "feature", index: i });
+                              }
+                            }}
                             onPaste={(e) => {
                               const html = e.clipboardData.getData("text/html");
                               const plain = e.clipboardData.getData("text/plain");
@@ -822,6 +868,47 @@ export default function PostAds() {
                       {keyFeatures.length < MAX_FEATURES && <button type="button" className="pa-add-btn" onClick={() => addList(setKeyFeatures, keyFeatures, MAX_FEATURES)}><IconPlusSmall /> Add Feature</button>}
                     </div>
                   </div>
+
+                  {boldTarget && (
+                    <div
+                      role="toolbar"
+                      aria-label="Text formatting"
+                      style={{
+                        position: "fixed",
+                        left: "50%",
+                        bottom: 84,
+                        transform: "translateX(-50%)",
+                        zIndex: 1000,
+                        display: "flex",
+                        alignItems: "center",
+                        gap: 8,
+                        padding: "8px 14px",
+                        borderRadius: 999,
+                        background: "#111827",
+                        color: "#ffffff",
+                        boxShadow: "0 10px 25px rgba(0,0,0,0.28)",
+                      }}
+                    >
+                      <button
+                        type="button"
+                        onPointerDown={(e) => e.preventDefault()}
+                        onMouseDown={(e) => e.preventDefault()}
+                        onClick={() => toggleBoldAt(boldTarget)}
+                        style={{
+                          border: "none",
+                          background: boldActive ? "#f59e0b" : "#374151",
+                          color: boldActive ? "#111827" : "#ffffff",
+                          fontWeight: 700,
+                          fontSize: 14,
+                          padding: "6px 14px",
+                          borderRadius: 999,
+                          cursor: "pointer",
+                        }}
+                      >
+                        {boldActive ? "Unbold" : "Bold (B)"}
+                      </button>
+                    </div>
+                  )}
 
                   <div className="pa-field">
                     <label className="pa-label">Specifications <span className="pa-label-hint">{specifications.filter((s) => s.key && s.value).length}/{MAX_SPECS}</span></label>
