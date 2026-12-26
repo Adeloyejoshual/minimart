@@ -16,6 +16,7 @@
 
 import { randomUUID } from "node:crypto";
 import { Resend } from "resend";
+import { eligibleSql, unsubscribeUrl, unsubscribeHeaders } from "./emailPreferences.js";
 
 import {
   pool,
@@ -72,7 +73,7 @@ const IMAGE_TRANSFORM_TEMPLATE = String(
 
 const UNSUBSCRIBE_URL = (
   process.env.MARKET_NL_UNSUBSCRIBE_URL ||
-  `${FRONTEND_URL}/settings/notifications`
+  `${FRONTEND_URL}/unsubscribe`
 ).trim();
 
 const USERS_TABLE = "public.users";
@@ -1333,7 +1334,7 @@ function renderNewsletterHtml(subscriber, content) {
 
               <p style="margin:0;">
                 <a
-                  href="${escHtml(UNSUBSCRIBE_URL)}"
+                  href="${escHtml(subscriber?.unsubscribe_url || UNSUBSCRIBE_URL)}"
                   style="color:#6b7280;text-decoration:underline;"
                 >
                   Unsubscribe
@@ -1442,7 +1443,7 @@ Explore all products:
 ${FRONTEND_URL}/browse
 
 Unsubscribe:
-${UNSUBSCRIBE_URL}
+${subscriber?.unsubscribe_url || UNSUBSCRIBE_URL}
 
 ${SUPPORT}
   `.trim();
@@ -1481,6 +1482,7 @@ const ELIGIBLE_USER = `
   AND u.status NOT IN ('banned', 'deleted', 'flagged')
   AND u.email IS NOT NULL
   AND TRIM(u.email) != ''
+  AND ${eligibleSql("u", "market_newsletter")}
 `;
 
 async function fetch4DaySubscribers(limit) {
@@ -1577,7 +1579,7 @@ function getClient() {
    EMAIL DELIVERY AND RETRIES
 ============================================================ */
 
-async function sendEmail(resend, { to, subject, html, text }) {
+async function sendEmail(resend, { to, subject, html, text, headers }) {
   if (!isEmail(to)) {
     return {
       ok: false,
@@ -1593,7 +1595,7 @@ async function sendEmail(resend, { to, subject, html, text }) {
     html,
     text,
 
-    headers: {
+    headers: headers ?? {
       "List-Unsubscribe": `<${UNSUBSCRIBE_URL}>`,
       "List-Unsubscribe-Post": "List-Unsubscribe=One-Click",
       Precedence: "bulk",
@@ -1710,6 +1712,8 @@ export async function sendMarketNewsletter({ weekly = false } = {}) {
   let failed = 0;
 
   for (const [index, subscriber] of subscribers.entries()) {
+    subscriber.unsubscribe_url = unsubscribeUrl(subscriber.id, "market_newsletter");
+
     const result = await sendEmail(resend, {
       to: subscriber.email,
 
@@ -1718,6 +1722,8 @@ export async function sendMarketNewsletter({ weekly = false } = {}) {
       html: renderNewsletterHtml(subscriber, content),
 
       text: renderNewsletterText(subscriber, content),
+
+      headers: unsubscribeHeaders(subscriber.id, "market_newsletter"),
     });
 
     if (result.ok) {

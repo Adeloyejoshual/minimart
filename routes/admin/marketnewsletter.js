@@ -4,6 +4,7 @@
 
 import express from "express";
 import { pool } from "../../config/db.js";
+import { eligibleSql, unsubscribeStats } from "../../services/emailPreferences.js";
 import {
   buildMarketNewsletterHtml,
   fetchMarketTopProducts,
@@ -27,14 +28,16 @@ const runInBackground = (label, task) => {
 
 router.get("/stats", async (_req, res) => {
   try {
-    const [sent, recent, eligible, failed] = await Promise.all([
+    const [sent, recent, eligible, failed, unsubs] = await Promise.all([
       pool.query("SELECT COUNT(*)::INT AS count FROM public.market_newsletter_logs WHERE status = 'sent'"),
       pool.query("SELECT COUNT(*)::INT AS count FROM public.market_newsletter_logs WHERE status = 'sent' AND sent_at >= NOW() - INTERVAL '4 days'"),
-      pool.query(`SELECT COUNT(*)::INT AS count FROM public.users
-                  WHERE newsletter_opted_in = TRUE
-                    AND email_verified = TRUE
-                    AND status NOT IN ('banned', 'deleted', 'flagged')`),
+      pool.query(`SELECT COUNT(*)::INT AS count FROM public.users u
+                  WHERE u.newsletter_opted_in = TRUE
+                    AND u.email_verified = TRUE
+                    AND u.status NOT IN ('banned', 'deleted', 'flagged')
+                    AND ${eligibleSql("u", "market_newsletter")}`),
       pool.query("SELECT COUNT(*)::INT AS count FROM public.market_newsletter_logs WHERE status = 'failed'"),
+      unsubscribeStats().catch(() => ({ by_category: {}, last_7_days: 0 })),
     ]);
 
     return res.json({
@@ -43,6 +46,7 @@ router.get("/stats", async (_req, res) => {
         total_sent: sent.rows[0]?.count || 0,
         sent_last_4days: recent.rows[0]?.count || 0,
         eligible_users: eligible.rows[0]?.count || 0,
+        unsubscribes: unsubs,
         total_failed: failed.rows[0]?.count || 0,
       },
     });

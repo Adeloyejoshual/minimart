@@ -15,6 +15,7 @@
 // ════════════════════════════════════════════════════════════
 
 import { Resend } from "resend";
+import { eligibleSql, unsubscribeUrl, unsubscribeHeaders } from "./emailPreferences.js";
 import {
   pool,
   FULL_PRODUCT_SELECT,
@@ -40,7 +41,7 @@ const CFG = Object.freeze({
   MAX_RETRIES: 2,
   RETRY_DELAY_MS: 800,
   DRY_RUN: process.env.NL_DRY_RUN === "true" || process.env.NODE_ENV !== "production",
-  UNSUBSCRIBE_URL: `${FRONTEND_URL}/settings/notifications`,
+  UNSUBSCRIBE_URL: `${FRONTEND_URL}/unsubscribe`,
   USERS_TABLE: "public.users",
   LOGS_TABLE: "public.newsletter_logs",
 });
@@ -233,6 +234,7 @@ async function fetchSubscribers(limit) {
     `SELECT u.id, u.email, u.name
      FROM ${CFG.USERS_TABLE} u
      WHERE ${ELIGIBLE_USER}
+       AND ${eligibleSql("u", "deals")}
        AND NOT EXISTS (
          SELECT 1 FROM ${CFG.LOGS_TABLE} nl
          WHERE nl.user_id = u.id
@@ -252,6 +254,7 @@ async function fetchWeeklySubscribers(weekKey) {
     `SELECT u.id, u.email, u.name
      FROM ${CFG.USERS_TABLE} u
      WHERE ${ELIGIBLE_USER}
+       AND ${eligibleSql("u", "weekly_digest")}
        AND NOT EXISTS (
          SELECT 1 FROM ${CFG.LOGS_TABLE} nl
          WHERE nl.user_id = u.id AND nl.week_key = $1 AND nl.status = 'sent'
@@ -357,7 +360,7 @@ export function buildPinterestEmailHtml(subscriber, products, sections = []) {
   <tr><td style="padding:24px 20px;background:#fafafa;border-top:1px solid #f0f0f0;text-align:center;font-size:11px;color:#9ca3af;line-height:1.6;">
     <p style="margin:0 0 8px;">You're receiving this because you subscribed to ${brand} emails.</p>
     <p style="margin:0;">
-      <a href="${CFG.UNSUBSCRIBE_URL}" style="${linkStyle}">Unsubscribe</a> &nbsp;•&nbsp;
+      <a href="${subscriber?.unsubscribe_url || CFG.UNSUBSCRIBE_URL}" style="${linkStyle}">Unsubscribe</a> &nbsp;•&nbsp;
       <a href="${FRONTEND_URL}/privacy" style="${linkStyle}">Privacy Policy</a> &nbsp;•&nbsp;
       <a href="${browseUrl}" style="${linkStyle}">Browse</a>
     </p>
@@ -374,7 +377,7 @@ export function buildPinterestEmailHtml(subscriber, products, sections = []) {
 const buildSubject = (name) =>
   `${getFirstName(name) || "Hey"}, it's your moment on ${BRAND} ✨`;
 
-async function sendEmail(resend, { to, subject, html }) {
+async function sendEmail(resend, { to, subject, html, headers }) {
   let lastError;
   for (let attempt = 1; attempt <= CFG.MAX_RETRIES + 1; attempt++) {
     try {
@@ -384,7 +387,7 @@ async function sendEmail(resend, { to, subject, html }) {
         replyTo: SUPPORT,
         subject,
         html,
-        headers: { "List-Unsubscribe": `<${CFG.UNSUBSCRIBE_URL}>` },
+        headers: headers ?? { "List-Unsubscribe": `<${CFG.UNSUBSCRIBE_URL}>` },
       });
       if (error) throw new Error(error.message);
       return { ok: true, id: data?.id };
@@ -433,11 +436,15 @@ export async function sendPinterestNewsletter({ weekly = false } = {}) {
 
   let sent = 0;
   let failed = 0;
+  const category = weekly ? "weekly_digest" : "deals";
+
   for (const [index, subscriber] of subscribers.entries()) {
+    subscriber.unsubscribe_url = unsubscribeUrl(subscriber.id, category);
     const result = await sendEmail(resend, {
       to: subscriber.email,
       subject: buildSubject(subscriber.name),
       html: buildPinterestEmailHtml(subscriber, products, sections),
+      headers: unsubscribeHeaders(subscriber.id, category),
     });
 
     if (result.ok) sent++;

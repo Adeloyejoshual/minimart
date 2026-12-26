@@ -77,6 +77,8 @@ import leaderboardRouter   from "./routes/leaderboard.js";
 import favoritesRouter     from "./routes/favorites.js";
 import subscriptionRouter  from "./routes/subscription/index.js";
 import settingsRouter      from "./routes/settings.js";
+import unsubscribeRouter   from "./routes/unsubscribe.js";
+import { ensureEmailPreferencesSchema } from "./services/emailPreferences.js";
 import supportRouter       from "./routes/support.js";
 import airtimeCouponRouter, { initSchema as initAirtimeSchema }
   from "./routes/airtimeCoupons.js";
@@ -345,6 +347,7 @@ const routes = [
   ["/api/airtime-coupons",      airtimeCouponRouter],
   ["/api/subscription",         subscriptionRouter],
   ["/api/settings",             settingsRouter],
+  ["/api/unsubscribe",          unsubscribeRouter],
   ["/api/support",              supportRouter],
 ];
 
@@ -539,6 +542,13 @@ async function start() {
 
   await ensureMarketNewsletterSchema();
   console.log("✅ [market-newsletter] independent dispatch log schema ready");
+
+  try {
+    await ensureEmailPreferencesSchema();
+    console.log("✅ [email-preferences] unsubscribe schema ready");
+  } catch (err) {
+    console.error("⚠️  [email-preferences] schema init failed:", err.message);
+  }
 
   try {
     await initAirtimeSchema();

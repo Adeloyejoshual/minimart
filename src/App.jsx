@@ -177,6 +177,7 @@ import LoemartFeaturedPage from "./loemart/LoemartFeaturedPage";
 import AuthPage from "./pages/AuthPage";
 import ForgotPassword from "./pages/ForgotPassword";
 import ResetPassword from "./pages/ResetPassword";
+import Unsubscribe from "./pages/Unsubscribe";
 
 /* ============================================================
    PAGES — SELLER
@@ -1953,6 +1954,9 @@ function AppInner() {
           path="/invite/:code"
           element={<InviteRedirect />}
         />
+
+        {/* Email preference centre — public, token or session identified */}
+        <Route path="/unsubscribe" element={<Unsubscribe />} />
 
         {/* SELLER ROUTES */}
 

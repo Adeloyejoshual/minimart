@@ -274,7 +274,7 @@ function layout({ title, body, preheader }) {
                 ·
                 <a href="${APP_URL}/terms" style="color: ${COLOR.faint}; text-decoration: none; margin: 0 6px;">Terms</a>
                 ·
-                <a href="${APP_URL}/unsubscribe" style="color: ${COLOR.faint}; text-decoration: none; margin: 0 6px;">Unsubscribe</a>
+                <a href="${APP_URL}/unsubscribe" style="color: ${COLOR.faint}; text-decoration: none; margin: 0 6px;">Email preferences</a>
               </p>
             </td>
           </tr>

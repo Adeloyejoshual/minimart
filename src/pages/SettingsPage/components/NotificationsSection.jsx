@@ -6,6 +6,7 @@
  */
 
 import { useState } from "react";
+import { Link } from "react-router-dom";
 import SettingsSection from "./SettingsSection.jsx";
 import "../styles/NotificationsSection.css";
 
@@ -105,7 +106,7 @@ export default function NotificationsSection({ settings }) {
             {ITEMS.map((item, i) => {
               const Icon    = item.Icon;
               const checked = notifPrefs[item.key] ?? true;
-              const isLast  = i === ITEMS.length - 1;
+              const isLast  = false;
 
               return (
                 <div
@@ -139,6 +140,22 @@ export default function NotificationsSection({ settings }) {
                 </div>
               );
             })}
+
+            {/* Campaign email preference centre */}
+            <Link to="/unsubscribe" className="notif-dd__row notif-dd__row--link notif-dd__row--last">
+              <div className="notif-dd__row-left">
+                <span className="notif-dd__row-icon">
+                  <MailIcon />
+                </span>
+                <div className="notif-dd__row-text">
+                  <span className="notif-dd__row-label">Email preferences</span>
+                  <span className="notif-dd__row-desc">
+                    Choose which newsletters, deals and reminders you receive
+                  </span>
+                </div>
+              </div>
+              <span className="notif-dd__row-arrow" aria-hidden="true">›</span>
+            </Link>
           </div>
         </div>
       </div>
