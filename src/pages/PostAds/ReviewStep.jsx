@@ -703,7 +703,13 @@ export default function ReviewStep({
         <div className="rv-section">
           <SectionHead icon={IconList} label="Description" step={2} />
           <p className="rv-description">
-            {description.slice(0, 200)}
+            {description.slice(0, 200).split(/(\*\*[^*]+\*\*)/g).map((part, idx) =>
+              part.startsWith("**") && part.endsWith("**") ? (
+                <strong key={idx}>{part.slice(2, -2)}</strong>
+              ) : (
+                part
+              )
+            )}
             {description.length > 200 && (
               <span className="rv-description-more"> …</span>
             )}
@@ -744,7 +750,13 @@ export default function ReviewStep({
                   <span className="rv-list-bullet" aria-hidden="true">
                     <IconCheck size={11} />
                   </span>
-                  {f}
+                  {f.split(/(\*\*[^*]+\*\*)/g).map((part, idx) =>
+                    part.startsWith("**") && part.endsWith("**") ? (
+                      <strong key={idx}>{part.slice(2, -2)}</strong>
+                    ) : (
+                      part
+                    )
+                  )}
                 </li>
               ))}
           </ul>

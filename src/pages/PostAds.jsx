@@ -177,7 +177,7 @@ const splitPastedLines = (text) =>
   text
     .replace(/\r\n/g, "\n")
     .split("\n")
-    .map((l) => l.replace(/^[\s•\-–—*]+/, "").trim())
+    .map((l) => l.replace(/^[\s•\-–—]+|^\*\s+/, "").trim())
     .filter(Boolean);
 
 function getSellerToken() {
@@ -723,15 +723,57 @@ export default function PostAds() {
                   </div>
 
                   <div className="pa-field">
-                    <label className="pa-label" htmlFor="pa-desc">Description <span className="pa-label-hint">{description.length}/{MAX_DESC_LEN}</span></label>
+                    <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: 8 }}>
+                      <label className="pa-label" htmlFor="pa-desc">Description <span className="pa-label-hint">{description.length}/{MAX_DESC_LEN}</span></label>
+                      <button
+                        type="button"
+                        className="pa-mini-btn"
+                        title="Bold selected text (Ctrl+B / Cmd+B)"
+                        style={{ fontWeight: 700, padding: "2px 8px", fontSize: 12 }}
+                        onClick={() => {
+                          const el = document.getElementById("pa-desc");
+                          if (!el) return;
+                          const start = el.selectionStart;
+                          const end = el.selectionEnd;
+                          const selected = description.slice(start, end) || "bold text";
+                          const isWrapped =
+                            start >= 2 &&
+                            description.slice(start - 2, start) === "**" &&
+                            description.slice(end, end + 2) === "**";
+                          const next = isWrapped
+                            ? description.slice(0, start - 2) + selected + description.slice(end + 2)
+                            : (description.slice(0, start) + `**${selected}**` + description.slice(end)).slice(0, MAX_DESC_LEN);
+                          setDescription(next);
+                          requestAnimationFrame(() => {
+                            el.focus();
+                            if (isWrapped) el.setSelectionRange(start - 2, end - 2);
+                            else el.setSelectionRange(start + 2, start + 2 + selected.length);
+                          });
+                        }}
+                      >
+                        B
+                      </button>
+                    </div>
                     <textarea
                       id="pa-desc"
                       className="pa-textarea pa-textarea--large"
                       rows={10}
-                      placeholder="Describe your product in detail..."
+                      placeholder="Describe your product in detail... (Use **text** or Ctrl+B for bold)"
                       value={description}
                       maxLength={MAX_DESC_LEN}
                       onChange={(e) => setDescription(e.target.value)}
+                      onKeyDown={(e) => {
+                        if ((e.ctrlKey || e.metaKey) && e.key.toLowerCase() === "b") {
+                          e.preventDefault();
+                          const el = e.target;
+                          const start = el.selectionStart;
+                          const end = el.selectionEnd;
+                          const selected = description.slice(start, end) || "bold text";
+                          const next = (description.slice(0, start) + `**${selected}**` + description.slice(end)).slice(0, MAX_DESC_LEN);
+                          setDescription(next);
+                          requestAnimationFrame(() => { el.setSelectionRange(start + 2, start + 2 + selected.length); });
+                        }
+                      }}
                       onPaste={(e) => {
                         const html = e.clipboardData.getData("text/html");
                         const plain = e.clipboardData.getData("text/plain");
@@ -750,24 +792,27 @@ export default function PostAds() {
                   </div>
 
                   <div className="pa-field">
-                    <label className="pa-label">Key Features <span className="pa-label-hint">{keyFeatures.filter(Boolean).length}/{MAX_FEATURES}</span></label>
+                    <label className="pa-label">Key Features <span className="pa-label-hint">{keyFeatures.filter(Boolean).length}/{MAX_FEATURES} · Use **text** for bold</span></label>
                     <div className="pa-list-wrap">
                       {keyFeatures.map((item, i) => (
                         <div className="pa-list-row" key={i}>
                           <input
                             className="pa-mini-input"
                             value={item}
-                            placeholder='e.g. "5000 mAh battery"'
+                            placeholder='e.g. "**5000 mAh** battery"'
                             onChange={(e) => updateList(setKeyFeatures, i, e.target.value)}
                             onPaste={(e) => {
-                              const lines = splitPastedLines(e.clipboardData.getData("text/plain"));
-                              if (lines.length > 1) {
+                              const html = e.clipboardData.getData("text/html");
+                              const plain = e.clipboardData.getData("text/plain");
+                              const source = html && html !== plain ? htmlToPlainWithBold(html) : plain;
+                              const lines = splitPastedLines(source);
+                              if (lines.length > 1 || (html && html !== plain)) {
                                 e.preventDefault();
                                 setKeyFeatures((prev) => {
-                                  const next = [...prev]; next[i] = lines[0]; next.splice(i + 1, 0, ...lines.slice(1));
+                                  const next = [...prev]; next[i] = lines[0] || ""; next.splice(i + 1, 0, ...lines.slice(1));
                                   return next.slice(0, MAX_FEATURES);
                                 });
-                                toast.success(`${Math.min(lines.length, MAX_FEATURES - i)} features pasted`);
+                                if (lines.length > 1) toast.success(`${Math.min(lines.length, MAX_FEATURES - i)} features pasted`);
                               }
                             }}
                           />
