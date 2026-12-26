@@ -16,7 +16,7 @@
 
 import { pool } from "../config/db.js";
 import { sendShipmentNotifications }  from "./orderShipNotification.js";
-import { sendDeliveredNotifications } from "./orderDeliveryNotification.js";
+import { sendDeliveredNotifications, sendCancelledNotifications } from "./orderDeliveryNotification.js";
 import { syncShippedOrderToDelivery } from "./deliveryIntegration.js";
 import { withTimeout }                from "./emailDelivery.js";
 
@@ -250,6 +250,19 @@ export async function advanceOrder({ orderId, target, adminId, note }) {
         sendDeliveredNotifications({
           orderId     : order.id,
           orderGroupId: order.order_group_id,
+        }).catch(onError),
+        NOTIFY_WAIT_MS,
+        pendingFallback
+      );
+    }
+
+    if (target === "cancelled") {
+      notifications = await withTimeout(
+        sendCancelledNotifications({
+          orderId     : order.id,
+          orderGroupId: order.order_group_id,
+          reason      : note || null,
+          cancelledBy : "admin",
         }).catch(onError),
         NOTIFY_WAIT_MS,
         pendingFallback

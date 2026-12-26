@@ -18,6 +18,7 @@
 import express         from "express";
 import { pool }        from "../../config/db.js";
 import { verifyAdmin } from "./middleware.js";
+import { sendAccountStatusEmail } from "../../services/notificationService.js";
 
 const router = express.Router();
 router.use(verifyAdmin);
@@ -725,7 +726,7 @@ router.post("/:id/ban", async (req, res) => {
     const reason   = (req.body?.reason ?? "").trim();
 
     const { rows: existing } = await client.query(
-      `SELECT id, status, name FROM public.users WHERE id = $1`,
+      `SELECT id, status, name, email FROM public.users WHERE id = $1`,
       [targetId],
     );
 
@@ -757,6 +758,13 @@ router.post("/:id/ban", async (req, res) => {
       ],
     ).catch(() => {});
 
+    sendAccountStatusEmail({
+      to:     existing[0].email,
+      name:   existing[0].name,
+      status: "banned",
+      reason: reason || null,
+    }).catch((err) => console.warn("[admin/users/ban] email failed:", err.message));
+
     res.json({ success: true });
   } catch (err) {
     console.error("[POST /admin/users/:id/ban]", err.message);
@@ -776,7 +784,7 @@ router.post("/:id/unban", async (req, res) => {
     const targetId = req.params.id;
 
     const { rows: existing } = await client.query(
-      `SELECT id, status, name FROM public.users WHERE id = $1`,
+      `SELECT id, status, name, email FROM public.users WHERE id = $1`,
       [targetId],
     );
 
@@ -803,6 +811,12 @@ router.post("/:id/unban", async (req, res) => {
        VALUES ($1, 'unban_user', 'user', $2, $3)`,
       [req.admin.id, targetId, `Unbanned "${existing[0].name}"`],
     ).catch(() => {});
+
+    sendAccountStatusEmail({
+      to:     existing[0].email,
+      name:   existing[0].name,
+      status: "active",
+    }).catch((err) => console.warn("[admin/users/unban] email failed:", err.message));
 
     res.json({ success: true });
   } catch (err) {

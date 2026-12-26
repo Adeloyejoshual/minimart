@@ -9,7 +9,25 @@ import {
 import { createEntry }  from "../../services/ledgerService.js";
 import {
   sendNotification,
+  sendWithdrawalStatusEmail,
 }                       from "../../services/notificationService.js";
+
+/* Fire-and-forget email to the seller; never blocks or fails the request. */
+function emailSeller(wd, status, reason) {
+  if (!wd?.seller_email) return;
+  sendWithdrawalStatusEmail({
+    to:            wd.seller_email,
+    name:          wd.store_name,
+    amount:        wd.amount,
+    status,
+    reference:     wd.tx_ref,
+    bankName:      wd.bank_name,
+    accountNumber: wd.account_number,
+    reason,
+  }).catch((err) =>
+    console.warn(`[admin/withdrawals] ${status} email failed:`, err.message)
+  );
+}
 
 const router = express.Router();
 
@@ -226,6 +244,7 @@ router.post("/:id/approve", verifyAdmin, async (req, res) => {
       message:  `Your withdrawal of ₦${Number(wd.amount).toLocaleString()} has been approved and is being processed.`,
       metadata: { withdrawal_id: id },
     });
+    emailSeller(wd, "approved", admin_note?.trim() || null);
 
     return res.json({
       success: true,
@@ -267,10 +286,12 @@ router.post("/:id/reject", verifyAdmin, async (req, res) => {
 
     // ── Lock + fetch ──────────────────────────────────────
     const { rows: [wd] } = await client.query(
-      `SELECT *
-       FROM   market.vendor_withdrawal_requests
-       WHERE  id = $1
-       FOR UPDATE`,
+      `SELECT wr.*, v.store_name, mu.email AS seller_email
+       FROM   market.vendor_withdrawal_requests wr
+       JOIN   market.vendors v  ON v.id  = wr.vendor_id
+       JOIN   market.users   mu ON mu.id = v.user_id
+       WHERE  wr.id = $1
+       FOR UPDATE OF wr`,
       [id]
     );
 
@@ -339,6 +360,7 @@ router.post("/:id/reject", verifyAdmin, async (req, res) => {
     });
 
     await client.query("COMMIT");
+    emailSeller(wd, "rejected", admin_note.trim());
 
     return res.json({
       success: true,

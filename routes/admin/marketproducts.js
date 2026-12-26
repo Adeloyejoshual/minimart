@@ -11,6 +11,7 @@
 import express from "express";
 import { pool } from "../../server.js";
 import { verifyAdmin, requireSuperAdmin } from "./middleware.js";
+import { sendProductStatusEmail, sendNotification } from "../../services/notificationService.js";
 
 const router = express.Router();
 router.use(verifyAdmin);
@@ -86,10 +87,44 @@ function statusSideEffects(status, sets) {
 
 async function fetchProductName(id) {
   const { rows } = await pool.query(
-    `SELECT id, name, status, is_paused FROM market.products WHERE id = $1`,
+    `SELECT p.id, p.name, p.status, p.is_paused, p.user_id,
+            u.name AS seller_name, u.email AS seller_email
+     FROM   market.products p
+     LEFT JOIN market.users u ON u.id = p.user_id
+     WHERE  p.id = $1`,
     [id]
   );
   return rows[0] || null;
+}
+
+/* Notify the seller (in-app + email) about a moderation decision.
+   Fire-and-forget — never blocks or fails the admin request. */
+function notifySeller(product, status, reason = null) {
+  if (!product) return;
+  const TITLES = {
+    approved: "Listing approved",
+    rejected: "Listing rejected",
+    paused:   "Listing paused",
+    resumed:  "Listing resumed",
+    removed:  "Listing removed",
+  };
+  if (product.user_id) {
+    sendNotification({
+      userId:   product.user_id,
+      userType: "seller",
+      type:     `product_${status}`,
+      title:    TITLES[status] ?? `Listing ${status}`,
+      message:  `"${product.name}" — ${TITLES[status] ?? status}.${reason ? ` Reason: ${reason}` : ""}`,
+      metadata: { product_id: product.id, status, reason },
+    }).catch((err) => console.warn("[admin/market-products] in-app notif failed:", err.message));
+  }
+  sendProductStatusEmail({
+    to:          product.seller_email,
+    name:        product.seller_name,
+    productName: product.name,
+    status,
+    reason,
+  }).catch((err) => console.warn("[admin/market-products] email failed:", err.message));
 }
 
 /* ════════════════════════════════════════════════════════════
@@ -286,6 +321,7 @@ router.post("/:id/approve", async (req, res) => {
     );
 
     await logAdmin(req.admin.id, "approve_market_product", id, `Approved "${existing.name}"`);
+    notifySeller(existing, "approved");
     return ok(res, { message: "Product approved", status: "active" });
   } catch (err) {
     return bad(res, 500, err.message);
@@ -311,6 +347,7 @@ router.post("/:id/reject", async (req, res) => {
     );
 
     await logAdmin(req.admin.id, "reject_market_product", id, `Rejected "${existing.name}": ${reason}`, { reason });
+    notifySeller(existing, "rejected", reason);
     return ok(res, { message: "Product rejected", status: "rejected" });
   } catch (err) {
     return bad(res, 500, err.message);
@@ -472,6 +509,7 @@ router.post("/:id/pause", async (req, res) => {
     );
 
     await logAdmin(req.admin.id, nowPaused ? "pause_product" : "unpause_product", id, `${nowPaused ? "Paused" : "Resumed"}`);
+    notifySeller(existing, nowPaused ? "paused" : "resumed", req.body?.reason?.trim() || null);
     return ok(res, { is_paused: nowPaused, status: nextStatus, message: nowPaused ? "Paused" : "Resumed" });
   } catch (err) {
     return bad(res, 500, err.message);
@@ -487,6 +525,8 @@ router.post("/:id/remove", async (req, res) => {
     if (!isUUID(id)) return bad(res, 400, "Invalid product id");
     const reason = req.body?.reason?.trim();
     if (!reason) return bad(res, 400, "Reason required");
+    const existing = await fetchProductName(id);
+    if (!existing) return bad(res, 404, "Product not found");
 
     await pool.query(
       `UPDATE market.products 
@@ -506,6 +546,7 @@ router.post("/:id/remove", async (req, res) => {
     );
 
     await logAdmin(req.admin.id, "remove_product", id, `Removed: ${reason}`);
+    notifySeller(existing, "removed", reason);
     return ok(res, { message: "Removed", status: "deleted" });
   } catch (err) {
     return bad(res, 500, err.message);

@@ -921,3 +921,130 @@ export async function sendFailedDeliveryNotifications({
   await Promise.allSettled(jobs);
   console.log(`[deliveryNotification] ✅ Failed-delivery notifications done for ${d.tracking_id}`);
 }
+
+/* ═══════════════════════════════════════════════════════════════
+   EXPORT 5 — sendCancelledNotifications
+   Called by: routes/admin/order.js  POST /:id/cancel
+              services/adminOrderTransitions.js (bulk → cancelled)
+   Emails buyer + seller that a sub-order was cancelled by Loemart.
+═══════════════════════════════════════════════════════════════ */
+export async function sendCancelledNotifications({ orderId, orderGroupId, reason = null, cancelledBy = "admin" }) {
+  let d, items;
+  try {
+    ({ data: d, items } = await fetchOrderForNotification(orderId));
+    if (!d) return { orderId, ok: false, error: "order not found", emails: null };
+  } catch (err) {
+    console.error("[deliveryNotification] cancelled fetch failed:", err.message);
+    return { orderId, ok: false, error: `could not load order: ${err.message}`, emails: null };
+  }
+
+  const { buyerOrderUrl, sellerDashUrl } = buildUrls(d, orderGroupId, orderId);
+  const track      = esc(d.tracking_id);
+  const isCOD      = String(d.payment_method ?? "").toUpperCase().includes("CASH");
+  const wasPaid    = String(d.payment_status ?? "").toLowerCase() === "paid";
+  const refundable = wasPaid && !isCOD;
+  const who        = cancelledBy === "seller" ? "the seller" : cancelledBy === "buyer" ? "you" : `${BRAND} support`;
+
+  const jobs   = [];
+  const emails = { buyer: null, seller: null };
+
+  /* ── EMAIL → Buyer ── */
+  {
+    const html = layout({
+      title     : "Order Cancelled",
+      preheader : `Your order ${d.tracking_id} has been cancelled.`,
+      body: `
+        ${h1("Your order has been cancelled")}
+        ${p(`Hi <strong>${esc(d.buyer_name ?? "there")}</strong>,`)}
+        ${p(`Your order <strong style="font-family:monospace;">${track}</strong>
+             has been cancelled by ${esc(who)}.`)}
+        ${reason ? alertBox("warning", `<strong>Reason:</strong> ${esc(reason)}`) : ""}
+
+        ${h2("Cancelled Items")}
+        ${itemsTable(items)}
+        ${amountBox(d.subtotal, "Order Value", "neutral")}
+
+        ${refundable
+          ? alertBox("success", "You paid for this order online. A refund will be processed to your original payment method within 3–5 business days.")
+          : isCOD
+            ? alertBox("info", "This was a pay-on-delivery order, so no payment was taken.")
+            : ""}
+
+        ${btn(buyerOrderUrl, "View Order")}
+        ${sm(`Questions? <a href="mailto:${SUPPORT}" style="color:${COLOR.orange};font-weight:600;">${SUPPORT}</a>`)}
+      `,
+    });
+    jobs.push(
+      sendEmail({
+        to     : d.buyer_email,
+        subject: `Order ${d.tracking_id} cancelled`,
+        html,
+        tag    : "buyer",
+      }).then((r) => { emails.buyer = r; })
+    );
+  }
+
+  /* ── EMAIL → Seller ── */
+  {
+    const html = layout({
+      title     : "Order Cancelled",
+      preheader : `Order ${d.tracking_id} was cancelled — no further action needed.`,
+      body: `
+        ${h1("Order cancelled")}
+        ${p(`Hi <strong>${esc(d.seller_name ?? "there")}</strong>,`)}
+        ${p(`Order <strong style="font-family:monospace;">${track}</strong>
+             from ${esc(d.buyer_name ?? "a buyer")} has been cancelled by ${esc(who)}.
+             Please do not ship this order.`)}
+        ${reason ? alertBox("warning", `<strong>Reason:</strong> ${esc(reason)}`) : ""}
+
+        ${h2("Items")}
+        ${itemsTable(items)}
+        ${alertBox("info", "Any pending earnings for this order have been voided. Stock for these items has not been automatically restored — please review your inventory.")}
+
+        ${btn(sellerDashUrl, "Open Seller Dashboard")}
+      `,
+    });
+    jobs.push(
+      sendEmail({
+        to     : d.seller_email,
+        subject: `Order ${d.tracking_id} cancelled — do not ship`,
+        html,
+        tag    : "seller",
+      }).then((r) => { emails.seller = r; })
+    );
+  }
+
+  /* ── IN-APP → Buyer / Seller ── */
+  if (d.buyer_id) {
+    jobs.push(createInAppNotification({
+      userId : d.buyer_id,
+      type   : "order_cancelled",
+      title  : "Order cancelled",
+      message: `Order ${d.tracking_id} has been cancelled.${refundable ? " A refund is on its way." : ""}`,
+      link   : buyerOrderUrl,
+      meta   : { orderId, orderGroupId, trackingId: d.tracking_id, status: "cancelled", reason },
+    }));
+  }
+  if (d.seller_id) {
+    jobs.push(createInAppNotification({
+      userId : d.seller_id,
+      type   : "order_cancelled",
+      title  : "Order cancelled — do not ship",
+      message: `Order ${d.tracking_id} was cancelled by ${who}.`,
+      link   : sellerDashUrl,
+      meta   : { orderId, orderGroupId, trackingId: d.tracking_id, status: "cancelled", reason },
+    }));
+  }
+
+  await Promise.allSettled(jobs);
+
+  const sentTo = Object.entries(emails).filter(([, r]) => r?.ok).map(([k, r]) => `${k}:${r.to}`);
+  const failed = Object.entries(emails).filter(([, r]) => r && !r.ok && !r.skipped).map(([k, r]) => `${k}:${r.error}`);
+  console.log(
+    `[deliveryNotification] ✅ Cancelled notifications done for ${d.tracking_id}`,
+    `| sent=[${sentTo.join(", ")}]`,
+    failed.length ? `| FAILED=[${failed.join("; ")}]` : ""
+  );
+
+  return { orderId, trackingId: d.tracking_id, ok: !failed.length, emails };
+}

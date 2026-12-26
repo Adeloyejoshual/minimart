@@ -6,6 +6,7 @@
 import express from "express";
 import { pool } from "../server.js";
 import { authenticate } from "../middleware/auth.js";
+import { sendSupportUpdateEmail } from "../services/notificationService.js";
 import multer from "multer";
 import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 import crypto from "crypto";
@@ -299,6 +300,17 @@ router.post(
       });
 
       await client.query("COMMIT");
+
+      /* Confirmation email (fire & forget) */
+      sendSupportUpdateEmail({
+        to        : req.user.email,
+        name      : req.user.name,
+        title     : "We received your support ticket",
+        message   : `Your ticket ${ticket.ticket_number} ("${subject}") has been submitted. Our team will respond shortly — you will get an email when we reply.`,
+        reference : ticket.ticket_number,
+        link      : `${process.env.APP_URL || "https://www.loemart.com"}/support/tickets/${ticket.id}`,
+        excerpt   : String(description).slice(0, 600),
+      }).catch((err) => console.warn("[support] ticket confirmation email failed:", err.message));
 
       return res.status(201).json({
         success      : true,

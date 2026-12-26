@@ -71,6 +71,8 @@ export async function fetchOrderCore(orderId) {
        og.tracking_id      AS parent_tracking_id,
        og.grand_total,
        og.delivery_fee,
+       og.payment_method,
+       og.payment_status,
        og.user_id          AS buyer_id,
 
        u.name              AS buyer_name,
