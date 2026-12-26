@@ -26,6 +26,7 @@ export default function Topbar({ page, adminName, notifCount = 0, onToggleSideba
     source_analytics    : "Traffic Source Analytics",
     newsletter          : "Deal Newsletter",
     market_newsletter   : "Marketplace Deals Newsletter",
+    monthly_campaign    : "Monthly Roundup Campaign",
     spin_wheel          : "Spin & Win Wheel",
   };
 

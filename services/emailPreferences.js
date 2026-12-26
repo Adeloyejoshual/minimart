@@ -59,6 +59,11 @@ export const EMAIL_CATEGORIES = Object.freeze({
     desc : "Nudges when you've been away, expiring listings, and tips to sell faster.",
     cadence: "Only when relevant",
   },
+  monthly_roundup: {
+    label: "Monthly roundup",
+    desc : "Your month in review: your store or shopping stats, the best finds, and what's new on Loemart.",
+    cadence: "Once a month",
+  },
   announcements: {
     label: "News & announcements",
     desc : "New features, events, and special promotions from Loemart.",

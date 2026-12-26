@@ -32,6 +32,7 @@ import SupportAdmin          from "./Support";
 import SourceAnalytics       from "./tabs/SourceAnalytics";
 import NewsletterAdmin       from "./SuperAdmin/NewsletterAdmin";       // Deal Newsletter
 import MarketNewsletterAdmin from "./SuperAdmin/MarketNewsletterAdmin"; // Market Newsletter
+import MonthlyCampaignAdmin  from "./SuperAdmin/MonthlyCampaignAdmin";  // Monthly Roundup
 import SpinWheelAdmin        from "./SuperAdmin/SpinWheelAdmin";        // ← Spin & Win
 
 // ── Helpers ───────────────────────────────────────────────────
@@ -811,6 +812,14 @@ export default function AdminDashboard() {
 
     market_newsletter: (
       <MarketNewsletterAdmin
+        api={api}
+        confirm={confirm}
+      />
+    ),
+
+    /* ── Monthly Roundup ── */
+    monthly_campaign: (
+      <MonthlyCampaignAdmin
         api={api}
         confirm={confirm}
       />
