@@ -27,6 +27,7 @@ export const NAV = [
   { g: "Marketing" },
   { id: "newsletter",          icon: "✉️",  label: "Deal Newsletter" },
   { id: "market_newsletter",   icon: "🛍️", label: "Market Newsletter" },
+  { id: "monthly_campaign",    icon: "📅", label: "Monthly Roundup" },
   { id: "spin_wheel",          icon: "🎡", label: "Spin & Win" },
 
   { g: "Moderation" },

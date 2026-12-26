@@ -96,6 +96,7 @@ import { autoConfirmDeliveries } from "./jobs/autoConfirmDeliveries.js";
 import { initLeaderboardCron }   from "./services/leaderboardCron.js";
 import { purgeDeletedAccounts }  from "./crons/purgeDeletedAccounts.js";
 import { processInactiveUsers }  from "./services/inactiveUsers.js";
+import { sendMonthlyCampaign, ensureMonthlyCampaignSchema } from "./services/monthlyCampaign.js";
 import { sendWeeklyNewsletter, send4DayDealNewsletter }
   from "./services/pinterestNewsletter.js";
 import {
@@ -507,6 +508,8 @@ const CRON_JOBS = [
   ["4DayMarketNewsletter",      "0 10 */4 * *", send4DayMarketNewsletter],
   ["weeklyMarketNewsletter",    "0 10 * * 1",   sendWeeklyMarketNewsletter],
   ["inactiveUsers",             "0 9 * * *",   processInactiveUsers],
+  // Monthly Roundup: 1st of the month 09:00; days 2–3 only catch users not yet logged.
+  ["monthlyRoundup",            "0 9 1-3 * *", sendMonthlyCampaign],
 ];
 
 async function startCronJobs() {
@@ -548,6 +551,13 @@ async function start() {
     console.log("✅ [email-preferences] unsubscribe schema ready");
   } catch (err) {
     console.error("⚠️  [email-preferences] schema init failed:", err.message);
+  }
+
+  try {
+    await ensureMonthlyCampaignSchema();
+    console.log("✅ [monthly-campaign] schema ready");
+  } catch (err) {
+    console.error("⚠️  [monthly-campaign] schema init failed:", err.message);
   }
 
   try {
