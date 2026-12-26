@@ -24,6 +24,7 @@ import { pool }               from "../config/db.js";
 import { authenticate }       from "../middleware/auth.js";
 import { writeAudit }         from "../lib/audit.js";
 import { createNotification } from "../services/notificationService.js";
+import { sendPromotionActiveEmail } from "../services/transactionalEmails.js";
 
 const router  = express.Router();
 const IS_PROD = process.env.NODE_ENV === "production";
@@ -726,6 +727,11 @@ router.post(
               `Your listing is now promoted with the ` +
               `"${plan.name}" plan.`,
           }).catch(() => {});
+          sendPromotionActiveEmail({
+            sellerId, productId, planName: plan.name, amount: 0,
+            activeUntil: result.activeUntil ?? result.expiresAt ?? null,
+            needsVerification: result.finalStatus === "active_limited",
+          });
 
           writeAudit({
             actorId   : sellerId,
@@ -1103,6 +1109,12 @@ router.post(
                 : `Your listing is now promoted with the ` +
                   `"${result.planName}" plan.`,
             }).catch(() => {});
+            sendPromotionActiveEmail({
+              sellerId: result.sellerId, productId: result.productId,
+              planName: result.planName, amount: Number(ps.amountKobo ?? 0) / 100,
+              activeUntil: result.activeUntil ?? result.promotedUntil ?? null,
+              needsVerification: result.needsVerification, reference,
+            });
 
             writeAudit({
               actorId   : result.sellerId,
@@ -1289,6 +1301,12 @@ router.get(
                 : `Your listing is now promoted with the ` +
                   `"${result.planName}" plan.`,
             }).catch(() => {});
+            sendPromotionActiveEmail({
+              sellerId: result.sellerId, productId: result.productId,
+              planName: result.planName, amount: Number(ps.amountKobo ?? 0) / 100,
+              activeUntil: result.activeUntil ?? result.promotedUntil ?? null,
+              needsVerification: result.needsVerification, reference,
+            });
 
             writeAudit({
               actorId   : result.sellerId,

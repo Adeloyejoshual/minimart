@@ -2,6 +2,7 @@
 import express      from "express";
 import { pool }     from "../config/db.js";
 import authenticate from "../middleware/auth.js";
+import { sendListingLifecycleEmail } from "../services/transactionalEmails.js";
 
 const router = express.Router();
 
@@ -858,6 +859,12 @@ router.post("/products/:id/renew", authenticate, async (req, res) => {
       `until=${newExpiry.toISOString()}`
     );
 
+    sendListingLifecycleEmail({
+      sellerId: userId, to: req.user?.email, name: req.user?.name,
+      productId: id, title: product.title, event: "renewed",
+      activeUntil: newExpiry, days: policy.renewDays, renewalsLeft,
+    });
+
     /* ── 10. Response ── */
     return res.json({
       success      : true,
@@ -1097,6 +1104,11 @@ router.post("/products/:id/restore", authenticate, async (req, res) => {
     cacheDel(`overview:${userId}`);
 
     console.log(`[dashboard/restore] id=${id} restored to draft`);
+
+    sendListingLifecycleEmail({
+      sellerId: userId, to: req.user?.email, name: req.user?.name,
+      productId: id, title: rows[0]?.title, event: "restored",
+    });
 
     return res.json({ success: true, message: "Product restored to drafts", status: "draft" });
 

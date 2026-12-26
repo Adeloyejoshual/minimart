@@ -19,6 +19,7 @@ import express from "express";
 import axios   from "axios";
 import { pool } from "../../server.js";
 import { handleOrderPayment } from "../../services/orderPaymentHandler.js";
+import { sendWithdrawalSettledEmail } from "../../services/transactionalEmails.js";
 
 const router = express.Router();
 
@@ -477,6 +478,7 @@ async function handleTransferCompleted(data) {
   });
 
   const client = await pool.connect();
+  let settled = null;   // { withdrawalId, status, reason } — emailed after COMMIT
   try {
     await client.query("BEGIN");
 
@@ -517,6 +519,7 @@ async function handleTransferCompleted(data) {
           amount:   wd.amount,
           txRef,
         });
+        settled = { withdrawalId: wd.id, status: "success" };
       } else {
         log("warn", "WITHDRAWAL_RECORD_NOT_FOUND", { txRef, transferId });
       }
@@ -570,6 +573,7 @@ async function handleTransferCompleted(data) {
           txRef,
           reason:   data?.complete_message,
         });
+        settled = { withdrawalId: wd.id, status: "failed", reason: data?.complete_message ?? `Transfer ${status}` };
       }
 
     } else {
@@ -577,6 +581,8 @@ async function handleTransferCompleted(data) {
     }
 
     await client.query("COMMIT");
+
+    if (settled) sendWithdrawalSettledEmail(settled);
 
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});

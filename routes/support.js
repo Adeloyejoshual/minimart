@@ -7,6 +7,7 @@ import express from "express";
 import { pool } from "../server.js";
 import { authenticate } from "../middleware/auth.js";
 import { sendSupportUpdateEmail } from "../services/notificationService.js";
+import { sendDisputeOpenedEmails } from "../services/transactionalEmails.js";
 import multer from "multer";
 import { S3Client, PutObjectCommand } from "@aws-sdk/client-s3";
 import crypto from "crypto";
@@ -1265,6 +1266,8 @@ router.post(
       });
 
       await client.query("COMMIT");
+
+      sendDisputeOpenedEmails({ disputeId: dispute.id });
 
       return res.status(201).json({
         success       : true,

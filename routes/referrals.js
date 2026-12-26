@@ -24,6 +24,7 @@ import rateLimit from "express-rate-limit";
 import { pool }         from "../config/db.js";
 import { authenticate } from "../middleware/auth.js";
 import { writeAudit }   from "../lib/audit.js";
+import { sendReferralEmail } from "../services/transactionalEmails.js";
 import {
   generateCode,
   generateUniqueReferralCode,
@@ -512,6 +513,8 @@ router.post("/record", recordLimiter, async (req, res) => {
 
     await client.query("COMMIT");
 
+    sendReferralEmail({ inviterId: inviter.id, refereeId: referee_id, event: "signed_up" });
+
     console.log(
       `[referrals] ✓ recorded  ` +
       `inviter=${inviter.id}  referee=${referee_id}  code=${code}  ` +
@@ -676,6 +679,10 @@ router.post("/verify", authenticate, async (req, res) => {
     }
 
     await client.query("COMMIT");
+
+    if (rewardCount) {
+      sendReferralEmail({ inviterId: referral.inviter_id, refereeId: referee_id, event: "rewarded", rewardValue: REWARD });
+    }
 
     writeAudit({
       actorId    : referee_id,

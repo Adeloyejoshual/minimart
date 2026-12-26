@@ -15,6 +15,7 @@ import express  from "express";
 import { pool } from "../../config/db.js";
 import { verifyAdmin, requireSuperAdmin } from "./middleware.js";
 import { finalizeLeaderboard } from "../../services/leaderboardCron.js";
+import { sendLeaderboardRewardStatusEmail } from "../../services/transactionalEmails.js";
 import { MONTHLY_REWARDS, YEARLY_REWARDS } from "../../config/rewards.js";
 
 const router = express.Router();
@@ -322,6 +323,10 @@ router.patch(
         ).catch((e) =>
           console.warn("[admin/leaderboard] paid notification:", e.message)
         );
+      }
+
+      if (status === "paid" || status === "failed") {
+        sendLeaderboardRewardStatusEmail({ winnerId: req.params.id, status, notes: notes ?? null });
       }
 
       return res.json({ success: true, winner });

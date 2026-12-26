@@ -1165,3 +1165,13 @@ export const sendRefundNotification = async ({ to, name, amount, orderId, reason
     ].filter(Boolean).join("\n"),
   });
 };
+/* ═══════════════════════════════════════════════════════════════
+   TEMPLATE PRIMITIVES
+   Exposed so other sender modules (transactionalEmails.js) can
+   build emails with the exact same look & delivery pipeline.
+═══════════════════════════════════════════════════════════════ */
+export const tpl = {
+  sendEmail, layout, h1, h2, p, small, btn, infoRow, alertBox,
+  amountBox, itemsTable, stepList, esc, fmtAmount,
+  BRAND, APP_URL, SUPPORT,
+};

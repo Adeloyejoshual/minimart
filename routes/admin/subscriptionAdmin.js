@@ -6,6 +6,21 @@
 import express from "express";
 import { pool } from "../../config/db.js";
 import { verifyAdmin } from "./middleware.js";
+import { sendSubscriptionActiveEmail, sendSubscriptionChangeEmail } from "../../services/transactionalEmails.js";
+
+/* Current plan/expiry for a user — used to word the emails. Never throws. */
+async function subSnapshot(userId) {
+  try {
+    const { rows: [u] } = await pool.query(
+      `SELECT u.name, u.email, u.subscription_plan, u.subscription_expires_at,
+              sp.name AS plan_name
+       FROM users u LEFT JOIN subscription_plans sp ON sp.slug = u.subscription_plan
+       WHERE u.id = $1`,
+      [userId]
+    );
+    return u ?? {};
+  } catch { return {}; }
+}
 
 const router = express.Router();
 
@@ -820,6 +835,17 @@ router.post("/bulk/:action", verifyAdmin, async (req, res) => {
 
     await client.query("COMMIT");
 
+    /* Email every affected user (fire & forget, after commit) */
+    pool.query("SELECT DISTINCT user_id FROM subscriptions WHERE id = ANY($1::uuid[])", [ids])
+      .then(({ rows }) => rows.forEach(({ user_id }) =>
+        subSnapshot(user_id).then((u) => sendSubscriptionChangeEmail({
+          userId: user_id, to: u.email, name: u.name,
+          change: action === "cancel" ? "cancelled" : action === "extend" ? "extended" : "renewal_reminder",
+          planName: u.plan_name ?? u.subscription_plan, expiresAt: u.subscription_expires_at, byAdmin: true,
+        }))
+      ))
+      .catch((e) => console.warn("[subscriptions/bulk] email fan-out failed:", e.message));
+
     res.json({ message: `Bulk ${action} applied to ${ids.length} subscription(s).` });
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
@@ -1064,6 +1090,10 @@ router.post("/:userId/change-plan", verifyAdmin, async (req, res) => {
     await client.query("COMMIT");
 
     res.json({ message: `Plan changed to ${plan}.`, result });
+    subSnapshot(userId).then((u) => sendSubscriptionChangeEmail({
+      userId, to: u.email, name: u.name, change: "plan_changed",
+      planName: u.plan_name ?? plan, expiresAt: u.subscription_expires_at, byAdmin: true,
+    }));
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
     console.error("[POST /:userId/change-plan]", err.message);
@@ -1144,6 +1174,10 @@ router.post("/:userId/grant", verifyAdmin, async (req, res) => {
     await client.query("COMMIT");
 
     res.json({ message: `${p.name} granted for ${duration} days.` });
+    sendSubscriptionActiveEmail({
+      userId, planName: p.name, billingCycle: cycle, amount: 0,
+      expiresAt, grantedByAdmin: true,
+    });
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
     console.error("[POST /:userId/grant]", err.message);
@@ -1202,6 +1236,10 @@ router.post("/:userId/extend", verifyAdmin, async (req, res) => {
     await client.query("COMMIT");
 
     res.json({ message: `Subscription extended ${label}.` });
+    subSnapshot(userId).then((u) => sendSubscriptionChangeEmail({
+      userId, to: u.email, name: u.name, change: "extended",
+      planName: u.plan_name ?? u.subscription_plan, expiresAt: u.subscription_expires_at, byAdmin: true,
+    }));
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
     console.error("[POST /:userId/extend]", err.message);
@@ -1238,6 +1276,10 @@ router.post("/:userId/cancel", verifyAdmin, async (req, res) => {
     await client.query("COMMIT");
 
     res.json({ message: "Subscription cancelled. Access continues until expiry." });
+    subSnapshot(userId).then((u) => sendSubscriptionChangeEmail({
+      userId, to: u.email, name: u.name, change: "cancelled",
+      planName: u.plan_name ?? u.subscription_plan, expiresAt: u.subscription_expires_at, byAdmin: true,
+    }));
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
     console.error("[POST /:userId/cancel]", err.message);
@@ -1274,6 +1316,10 @@ router.post("/:userId/suspend", verifyAdmin, async (req, res) => {
     await client.query("COMMIT");
 
     res.json({ message: "Subscription suspended." });
+    subSnapshot(userId).then((u) => sendSubscriptionChangeEmail({
+      userId, to: u.email, name: u.name, change: "suspended",
+      planName: u.plan_name ?? u.subscription_plan, reason: req.body?.reason ?? null, byAdmin: true,
+    }));
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
     console.error("[POST /:userId/suspend]", err.message);
@@ -1327,6 +1373,10 @@ router.post("/:userId/reactivate", verifyAdmin, async (req, res) => {
     await client.query("COMMIT");
 
     res.json({ message: "Subscription reactivated for 30 days." });
+    subSnapshot(userId).then((u) => sendSubscriptionChangeEmail({
+      userId, to: u.email, name: u.name, change: "reactivated",
+      planName: u.plan_name ?? u.subscription_plan, expiresAt, byAdmin: true,
+    }));
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
     console.error("[POST /:userId/reactivate]", err.message);
@@ -1370,6 +1420,10 @@ router.post("/:userId/toggle-auto-renew", verifyAdmin, async (req, res) => {
     await client.query("COMMIT");
 
     res.json({ message: `Auto-renew ${autoRenew ? "enabled" : "disabled"}.`, autoRenew });
+    subSnapshot(userId).then((u) => sendSubscriptionChangeEmail({
+      userId, to: u.email, name: u.name, change: autoRenew ? "auto_renew_on" : "auto_renew_off",
+      planName: u.plan_name ?? u.subscription_plan, expiresAt: u.subscription_expires_at, byAdmin: true,
+    }));
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
     console.error("[POST /:userId/toggle-auto-renew]", err.message);
@@ -1432,6 +1486,11 @@ router.post("/:userId/refund", verifyAdmin, async (req, res) => {
     await client.query("COMMIT");
 
     res.json({ message: "Refund recorded." });
+    subSnapshot(userId).then((u) => sendSubscriptionChangeEmail({
+      userId, to: u.email, name: u.name, change: "refunded",
+      planName: u.plan_name ?? u.subscription_plan, reason: reason ?? null,
+      amount: amount ?? tx.amount / 100, byAdmin: true,
+    }));
   } catch (err) {
     await client.query("ROLLBACK").catch(() => {});
     console.error("[POST /:userId/refund]", err.message);
@@ -1488,12 +1547,21 @@ router.post("/:userId/notify", verifyAdmin, async (req, res) => {
     const userId    = req.params.userId;
     const adminName = req.admin?.name ?? "Admin";
 
-    // ── Plug your email provider here ─────────────────────────────────────
-    // const { rows: [user] } = await client.query(
-    //   `SELECT email, name FROM users WHERE id = $1`, [userId]
-    // );
-    // await sendEmail({ to: user.email, template: type, name: user.name });
-    // ──────────────────────────────────────────────────────────────────────
+    const u = await subSnapshot(userId);
+    if (!u.email) return res.status(404).json({ message: "User has no email on file." });
+
+    const CHANGE = {
+      renewal_reminder: "renewal_reminder",
+      expiry_warning:   "renewal_reminder",
+      cancelled:        "cancelled",
+      suspended:        "suspended",
+      reactivated:      "reactivated",
+    };
+    const change = CHANGE[type] ?? "renewal_reminder";
+    await sendSubscriptionChangeEmail({
+      userId, to: u.email, name: u.name, change,
+      planName: u.plan_name ?? u.subscription_plan, expiresAt: u.subscription_expires_at, byAdmin: true,
+    });
 
     await logAction(
       client, req.admin.id, adminName,
