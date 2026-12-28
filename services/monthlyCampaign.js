@@ -191,6 +191,95 @@ export async function saveIssue(monthKey, { headline, message, cta_label, cta_ur
 }
 
 /* ─────────────────────────────────────────────────────────────
+   BUILT-IN "FROM THE LOEMART TEAM" NOTES
+   One per calendar month, so the block is never empty. An admin
+   note saved for that month (headline or message) always wins.
+───────────────────────────────────────────────────────────── */
+export const DEFAULT_NOTES = Object.freeze({
+  1: {
+    headline : "New year, new hustle 🎯",
+    message  : "January is the best month to list what you no longer need and start the year with extra cash. Listings posted this month get a fresh boost in search, so clear out that wardrobe, that old phone, or that spare gadget.\n\nBuyers: prices are at their friendliest right after the festive season — it's a great time to grab a bargain.",
+    cta_label: "Post a listing", cta_url: "/minimart/post-ad",
+  },
+  2: {
+    headline : "February is for gifting 💝",
+    message  : "Valentine's is around the corner. Sellers — add gift-friendly items (fashion, fragrances, accessories, tech) and mention fast delivery in your description. Buyers — browse local sellers for same-day pickup so nothing arrives late.",
+    cta_label: "Browse gifts", cta_url: "/browse",
+  },
+  3: {
+    headline : "Spring-clean your listings 🧹",
+    message  : "End of the first quarter is a good moment to tidy up: renew listings that are about to expire, refresh photos on the ones that aren't moving, and lower prices on anything that's been sitting for more than 30 days. Clean, accurate listings sell up to twice as fast.",
+    cta_label: "Review my listings", cta_url: "/dashboard",
+  },
+  4: {
+    headline : "Verified sellers get more messages ✅",
+    message  : "Buyers trust a verified badge — verified stores on Loemart receive noticeably more chats and offers. Verification takes a few minutes and is free.\n\nAlready verified? Reply to every chat within a few hours; response time is part of your seller score.",
+    cta_label: "Get verified", cta_url: "/verification",
+  },
+  5: {
+    headline : "Spin, win, save 🎡",
+    message  : "Every day you can spin the wheel for free discount coupons and airtime. Complete simple tasks to earn extra spins, and use your coupons on Loemart Market orders before they expire.",
+    cta_label: "Spin & Win", cta_url: "/spin",
+  },
+  6: {
+    headline : "Half-year check-in 📊",
+    message  : "We're halfway through the year. Take a minute to look at your views, saves and chats in your dashboard and double down on what's working. Sellers with the most sales this month will appear on the Hall of Fame leaderboard.",
+    cta_label: "See the leaderboard", cta_url: "/leaderboard",
+  },
+  7: {
+    headline : "Invite friends, earn rewards 🎁",
+    message  : "Know someone selling on social media or WhatsApp? Invite them to Loemart with your personal link. When they verify their account you earn bonus spins, and they get a safer place to sell with real buyers nearby.",
+    cta_label: "Get my invite link", cta_url: "/invitation",
+  },
+  8: {
+    headline : "Back-to-school season is here 🎒",
+    message  : "August and September are big months for laptops, phones, books, furniture and fashion. If you have any of these, list them now while demand is high. Buyers — use the Nearby filter to find deals close to you and skip delivery fees.",
+    cta_label: "Shop nearby", cta_url: "/nearby",
+  },
+  9: {
+    headline : "Promote a listing, get seen first 🚀",
+    message  : "Promoted listings sit at the top of search and category pages and get several times more views. Plans start small and run for a set number of days — perfect for anything you want gone this month.",
+    cta_label: "Promote a listing", cta_url: "/dashboard",
+  },
+  10: {
+    headline : "Stay safe while you buy and sell 🛡️",
+    message  : "A quick reminder: meet in public places, inspect items before paying, and keep conversations inside Loemart chat so our team can help if something goes wrong. Never share OTPs or pay for \"delivery insurance\" outside the app.",
+    cta_label: "Read our safety tips", cta_url: "/community-guidelines",
+  },
+  11: {
+    headline : "Black Friday & Christmas prep 🛍️",
+    message  : "November is the busiest shopping month of the year. Sellers — stock up, update prices and turn on promotions early. Buyers — save the items you want now so you get notified when prices drop.",
+    cta_label: "See today's deals", cta_url: "/deals",
+  },
+  12: {
+    headline : "Thank you for an amazing year 🎄",
+    message  : "From all of us at Loemart: thank you for buying, selling and trusting the community this year. Watch out for festive deals all month, and if you're travelling, pause your listings from the dashboard so buyers aren't left waiting.\n\nHappy holidays!",
+    cta_label: "Festive deals", cta_url: "/deals",
+  },
+});
+
+/** The built-in note for a given month ({ key:"YYYY-MM" } or month number 1–12). */
+export function defaultNoteFor(monthOrIndex) {
+  const idx = typeof monthOrIndex === "number" ? monthOrIndex : Number(String(monthOrIndex?.key ?? monthOrIndex).slice(5, 7));
+  return { ...(DEFAULT_NOTES[idx] || DEFAULT_NOTES[1]), source: "default" };
+}
+
+/**
+ * What actually goes into the email for `month`:
+ *   • admin note if it has a headline or message  → source "custom"
+ *   • otherwise the built-in note for that month  → source "default"
+ * `enabled` (the pause switch) is always taken from the DB row.
+ */
+export async function resolveNote(month) {
+  const row = await getIssue(month.key).catch(() => null);
+  const hasCustom = Boolean(row && ((row.headline && row.headline.trim()) || (row.message && row.message.trim())));
+  const note = hasCustom
+    ? { headline: row.headline, message: row.message, cta_label: row.cta_label, cta_url: row.cta_url, source: "custom" }
+    : defaultNoteFor(month);
+  return { ...note, month_key: month.key, enabled: row ? row.enabled !== false : true, updated_by: row?.updated_by ?? null };
+}
+
+/* ─────────────────────────────────────────────────────────────
    CONTENT  (platform-wide, computed once per run)
 ───────────────────────────────────────────────────────────── */
 const safe = async (label, fn, fallback) => {
@@ -272,7 +361,7 @@ async function fetchTrendingCategories(month, limit = 4) {
 
 export async function buildMonthContent(month) {
   const [issue, topMarket, topLoemart, community, categories] = await Promise.all([
-    safe("issue",       () => getIssue(month.key), null),
+    safe("issue",       () => resolveNote(month), defaultNoteFor(month)),
     safe("top market",  () => fetchTopMarketProducts(6), []),
     safe("top loemart", () => fetchTopLoemartListings(month, 4), []),
     safe("community",   () => fetchCommunityStats(month), { newListings: 0, newMembers: 0, orders: 0, chats: 0 }),
@@ -664,8 +753,8 @@ export async function sendMonthlyCampaign(opts = {}) {
 
   console.log(`\n[monthly-campaign] ══ START ${month.label} ${month.year} (${month.key}) ══`);
 
-  const issue = await safe("issue", () => getIssue(month.key), null);
-  if (issue && issue.enabled === false && !opts.force) {
+  const issue = await safe("issue", () => resolveNote(month), defaultNoteFor(month));
+  if (issue.enabled === false && !opts.force) {
     console.log(`[monthly-campaign] issue ${month.key} is paused by admin — skipping.`);
     return done({ skipped: "paused" });
   }
@@ -681,6 +770,7 @@ export async function sendMonthlyCampaign(opts = {}) {
 
   const content = await buildMonthContent(month);
   content.issue = issue;
+  console.log(`[monthly-campaign] team note: ${issue.source} — "${issue.headline}"`);
 
   let sent = 0, failed = 0;
   for (const [i, user] of recipients.entries()) {
@@ -740,6 +830,7 @@ export async function previewMonthlyCampaign({ month, email } = {}) {
     content_summary: {
       top_market: content.topMarket.length, top_loemart: content.topLoemart.length,
       community: content.community, categories: content.categories, has_issue: Boolean(content.issue?.headline || content.issue?.message),
+      note_source: content.issue?.source ?? "default", note_headline: content.issue?.headline ?? null,
     },
   };
 }

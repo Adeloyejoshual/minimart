@@ -21,6 +21,8 @@ import {
   getIssue,
   saveIssue,
   resolveMonth,
+  resolveNote,
+  defaultNoteFor,
 } from "../../services/monthlyCampaign.js";
 
 const router = express.Router();
@@ -51,12 +53,15 @@ router.get("/logs", async (req, res) => {
 router.get("/issue", async (req, res) => {
   try {
     const m = resolveMonth(monthParam(req.query.month));
-    const issue = await getIssue(m.key);
+    const [issue, effective] = await Promise.all([getIssue(m.key), resolveNote(m)]);
     return res.json({
       success: true,
       month_key: m.key,
       month_label: `${m.label} ${m.year}`,
       issue: issue ?? { month_key: m.key, headline: "", message: "", cta_label: "", cta_url: "", enabled: true },
+      /* what will actually be sent if nothing changes */
+      effective,
+      default_note: defaultNoteFor(m),
     });
   } catch (err) {
     console.error("[admin/monthly-campaign/issue]", err.message);

@@ -44,6 +44,7 @@ export default function MonthlyCampaignAdmin({ api, confirm }) {
   const [month, setMonth]     = useState(months[1].key);
 
   const [issue, setIssue]       = useState({ headline: "", message: "", cta_label: "", cta_url: "", enabled: true });
+  const [defaultNote, setDefaultNote] = useState(null);
   const [savingIssue, setSavingIssue] = useState(false);
   const [issueMsg, setIssueMsg] = useState(null);
 
@@ -85,6 +86,7 @@ export default function MonthlyCampaignAdmin({ api, confirm }) {
           cta_label: i.cta_label || "", cta_url: i.cta_url || "",
           enabled: i.enabled !== false,
         });
+        setDefaultNote(data.default_note || null);
       }
     } catch { /* ignore */ }
   }, [api]);
@@ -167,6 +169,28 @@ export default function MonthlyCampaignAdmin({ api, confirm }) {
     else if (window.confirm(body)) run();
   };
 
+  const hasCustom = Boolean(issue.headline.trim() || issue.message.trim());
+
+  const useDefault = () => {
+    if (!defaultNote) return;
+    setIssue((p) => ({ ...p, headline: defaultNote.headline || "", message: defaultNote.message || "",
+      cta_label: defaultNote.cta_label || "", cta_url: defaultNote.cta_url || "" }));
+    setIssueMsg({ ok: true, text: "Built-in message loaded — edit it and save, or clear the fields to go back to the automatic one." });
+  };
+
+  const clearCustom = async () => {
+    setIssue((p) => ({ ...p, headline: "", message: "", cta_label: "", cta_url: "" }));
+    setSavingIssue(true); setIssueMsg(null);
+    try {
+      await api.put("/monthly-campaign/issue", { month, headline: "", message: "", cta_label: "", cta_url: "", enabled: issue.enabled });
+      setIssueMsg({ ok: true, text: "Custom note removed — the built-in message for this month will be used." });
+    } catch (err) {
+      setIssueMsg({ ok: false, text: err.response?.data?.error || err.message });
+    } finally {
+      setSavingIssue(false);
+    }
+  };
+
   /* ── render ── */
   return (
     <>
@@ -216,9 +240,39 @@ export default function MonthlyCampaignAdmin({ api, confirm }) {
         <Card title='✍️ "From the Loemart team" note'>
           <form onSubmit={saveIssue} style={{ padding: 16, display: "grid", gap: 12 }}>
             <p style={{ margin: 0, fontSize: ".78rem", color: "var(--muted)" }}>
-              Optional. Shown in a highlighted box inside the email for the selected month — use it for promos,
-              new features, or events. Leave empty to skip the block.
+              Shown in a highlighted box inside the email. Every month has a <strong>built-in message</strong> that
+              goes out automatically — write your own here to replace it for the selected month.
             </p>
+
+            {/* What will actually be sent */}
+            <div style={{
+              padding: "10px 12px", borderRadius: 8, fontSize: ".78rem", lineHeight: 1.5,
+              background: hasCustom ? "#eff6ff" : "#fffbeb",
+              border: `1px solid ${hasCustom ? "#bfdbfe" : "#fde68a"}`,
+              color: hasCustom ? "#1e3a8a" : "#78350f",
+            }}>
+              <div style={{ fontWeight: 700, marginBottom: 4 }}>
+                {hasCustom ? "✍️ Sending your custom note" : "🤖 Sending the built-in message"}
+              </div>
+              {!hasCustom && defaultNote && (
+                <>
+                  <div style={{ fontWeight: 700 }}>{defaultNote.headline}</div>
+                  <div style={{ whiteSpace: "pre-line", marginTop: 2 }}>{defaultNote.message}</div>
+                  {defaultNote.cta_label && (
+                    <div style={{ marginTop: 4, opacity: .8 }}>Button: <strong>{defaultNote.cta_label}</strong> → {defaultNote.cta_url}</div>
+                  )}
+                  <button type="button" onClick={useDefault} className="btn"
+                    style={{ marginTop: 8, padding: "6px 12px", fontSize: ".74rem", fontWeight: 700 }}>
+                    Load into editor to customise
+                  </button>
+                </>
+              )}
+              {hasCustom && (
+                <div style={{ opacity: .85 }}>
+                  Clear the fields and save to fall back to the built-in message.
+                </div>
+              )}
+            </div>
             <div>
               <label style={labelStyle}>Headline <span style={{ fontWeight: 400 }}>(≤120)</span></label>
               <input style={inputStyle} maxLength={120} value={issue.headline}
@@ -250,6 +304,12 @@ export default function MonthlyCampaignAdmin({ api, confirm }) {
               <button type="button" onClick={loadPreview} disabled={previewing} className="btn" style={{ padding: "9px 18px", fontSize: ".82rem" }}>
                 {previewing ? "Rendering…" : "Preview email"}
               </button>
+              {hasCustom && (
+                <button type="button" onClick={clearCustom} disabled={savingIssue} className="btn"
+                  style={{ padding: "9px 14px", fontSize: ".78rem", color: "#9f1239", marginLeft: "auto" }}>
+                  Use built-in instead
+                </button>
+              )}
             </div>
             {issueMsg && <div style={noteStyle(issueMsg.ok)}>{issueMsg.text}</div>}
           </form>
@@ -316,7 +376,7 @@ export default function MonthlyCampaignAdmin({ api, confirm }) {
               <p style={{ margin: "0 0 10px", fontSize: ".74rem", color: "var(--muted)" }}>
                 Sample user: {preview.sample_user?.email} ({preview.sample_user?.kind}) ·
                 {" "}{preview.content_summary?.top_market} market products · {preview.content_summary?.top_loemart} listings ·
-                {" "}note {preview.content_summary?.has_issue ? "included" : "empty"}
+                {" "}team note: {preview.content_summary?.note_source === "custom" ? "custom" : "built-in"}
               </p>
               <iframe title="Monthly roundup preview" srcDoc={preview.html}
                 style={{ width: "100%", height: 900, border: "1px solid var(--border, #eee)", borderRadius: 8, background: "#f6f5f2" }} />
