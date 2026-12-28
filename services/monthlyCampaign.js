@@ -13,9 +13,8 @@
  *      "get started" card.  (3 light queries per user.)
  *   2. "From the Loemart team" — an admin-written headline/message/CTA
  *      for that month (public.monthly_campaign_issues). Optional.
- *   3. Best of the month — top Market products.
- *   4. Most-viewed Loemart listings.
- *   5. Community numbers for the month.
+ *   3. Community numbers for the month.
+ *   (No product grids — this is a message + stats email, not a deals email.)
  *
  * Respects the `monthly_roundup` unsubscribe category and carries
  * per-user List-Unsubscribe headers.
@@ -43,7 +42,6 @@ const FRONTEND_URL = (process.env.FRONTEND_URL || "https://loemart.com").replace
 const FROM_ADDRESS = process.env.EMAIL_FROM  || "Loemart <no-reply@loemart.com>";
 const BRAND        = process.env.EMAIL_BRAND || "Loemart";
 const SUPPORT      = process.env.SUPPORT_EMAIL || "support@loemart.com";
-const PLACEHOLDER  = `${FRONTEND_URL}/placeholder-product.png`;
 
 export const CATEGORY = "monthly_roundup";
 
@@ -73,8 +71,6 @@ const esc = (s) => String(s ?? "")
   .replace(/&/g, "&amp;").replace(/</g, "&lt;").replace(/>/g, "&gt;")
   .replace(/"/g, "&quot;").replace(/'/g, "&#39;");
 const firstName = (n) => String(n ?? "").trim().split(/\s+/)[0] || "";
-const naira = new Intl.NumberFormat("en-NG", { style: "currency", currency: "NGN", maximumFractionDigits: 0 });
-const money = (n) => naira.format(Number(n ?? 0));
 const num   = (n) => Number(n ?? 0).toLocaleString("en-NG");
 const isEmail = (e) => typeof e === "string" && /^[^\s@]+@[^\s@]+\.[^\s@]+$/.test(e);
 
@@ -104,20 +100,6 @@ export function resolveMonth(input) {
   const end   = new Date(Date.UTC(y, m + 1, 1));
   const label = start.toLocaleString("en-GB", { month: "long", timeZone: "UTC" });
   return { key: `${y}-${String(m + 1).padStart(2, "0")}`, label, start, end, year: y };
-}
-
-function toArray(v) {
-  if (Array.isArray(v)) return v;
-  if (!v) return [];
-  if (typeof v === "object") return [v];
-  try { const p = JSON.parse(v); return Array.isArray(p) ? p : [p]; } catch { return [String(v)]; }
-}
-function imageOf(p) {
-  const first = toArray(p.images)[0];
-  const src = p.image_url || p.main_image || p.thumbnail_url ||
-    (typeof first === "string" ? first : first?.url || first?.src || first?.image_url);
-  if (!src) return PLACEHOLDER;
-  return /^https?:\/\//i.test(src) ? src : `${FRONTEND_URL}/${String(src).replace(/^\/+/, "")}`;
 }
 
 /* ─────────────────────────────────────────────────────────────
@@ -287,52 +269,6 @@ const safe = async (label, fn, fallback) => {
   catch (err) { console.warn(`[monthly-campaign] ${label} skipped:`, err.message); return fallback; }
 };
 
-async function fetchTopMarketProducts(limit = 6) {
-  const { rows } = await pool.query(
-    `SELECT p.id, p.name, p.price, p.slug, p.category,
-            p.image_url, p.main_image, p.thumbnail_url, p.images,
-            p.sold_count, p.view_count
-     FROM   market.products p
-     WHERE  p.deleted_at IS NULL
-       AND  p.status = 'active'
-       AND  COALESCE(p.is_active, TRUE) = TRUE
-     ORDER  BY p.is_featured DESC NULLS LAST,
-               p.sold_count  DESC NULLS LAST,
-               p.view_count  DESC NULLS LAST,
-               p.created_at  DESC
-     LIMIT  $1`,
-    [limit]
-  );
-  return rows.map((p) => ({
-    title: p.name || "Product", price: Number(p.price || 0),
-    category: (p.category || "").trim(), image: imageOf(p),
-    url: `${FRONTEND_URL}/shop/${encodeURIComponent(p.slug || p.id)}`,
-  }));
-}
-
-async function fetchTopLoemartListings(month, limit = 4) {
-  const { rows } = await pool.query(
-    `SELECT p.id, p.title, p.slug, p.price, p.location_city, p.views,
-            (SELECT pi.image_url FROM public.product_images pi
-              WHERE pi.product_id = p.id
-              ORDER BY pi.is_primary DESC NULLS LAST, pi.position_order ASC NULLS LAST
-              LIMIT 1) AS image_url
-     FROM   public.products p
-     WHERE  p.status IN ('active', 'active_limited')
-       AND  p.is_active = TRUE
-       AND  COALESCE(p.is_deleted, FALSE) = FALSE
-       AND  p.created_at >= $1
-     ORDER  BY p.views DESC NULLS LAST, p.favorites_count DESC NULLS LAST
-     LIMIT  $2`,
-    [month.start, limit]
-  );
-  return rows.map((p) => ({
-    title: p.title || "Listing", price: Number(p.price || 0),
-    category: p.location_city || "", image: imageOf(p), views: Number(p.views || 0),
-    url: `${FRONTEND_URL}/product/${encodeURIComponent(p.slug || p.id)}`,
-  }));
-}
-
 async function fetchCommunityStats(month) {
   const q = (sql) => pool.query(sql, [month.start, month.end]).then((r) => Number(r.rows[0]?.n ?? 0)).catch(() => 0);
   const [newListings, newMarket, newMembers, orders, chats] = await Promise.all([
@@ -345,29 +281,12 @@ async function fetchCommunityStats(month) {
   return { newListings: newListings + newMarket, newMembers, orders, chats };
 }
 
-async function fetchTrendingCategories(month, limit = 4) {
-  const { rows } = await pool.query(
-    `SELECT TRIM(p.category) AS category, COUNT(*)::INT AS n
-     FROM   market.products p
-     WHERE  p.deleted_at IS NULL AND p.status = 'active'
-       AND  p.category IS NOT NULL AND TRIM(p.category) != ''
-     GROUP  BY TRIM(p.category)
-     ORDER  BY SUM(COALESCE(p.sold_count, 0)) DESC, n DESC
-     LIMIT  $1`,
-    [limit]
-  );
-  return rows.map((r) => r.category);
-}
-
 export async function buildMonthContent(month) {
-  const [issue, topMarket, topLoemart, community, categories] = await Promise.all([
-    safe("issue",       () => resolveNote(month), defaultNoteFor(month)),
-    safe("top market",  () => fetchTopMarketProducts(6), []),
-    safe("top loemart", () => fetchTopLoemartListings(month, 4), []),
-    safe("community",   () => fetchCommunityStats(month), { newListings: 0, newMembers: 0, orders: 0, chats: 0 }),
-    safe("categories",  () => fetchTrendingCategories(month, 4), []),
+  const [issue, community] = await Promise.all([
+    safe("issue",     () => resolveNote(month), defaultNoteFor(month)),
+    safe("community", () => fetchCommunityStats(month), { newListings: 0, newMembers: 0, orders: 0, chats: 0 }),
   ]);
-  return { month, issue, topMarket, topLoemart, community, categories };
+  return { month, issue, community };
 }
 
 /* ─────────────────────────────────────────────────────────────
@@ -440,26 +359,6 @@ const statCell = (value, label) => `
       </td></tr>
     </table>
   </td>`;
-
-const productCard = (p, { showViews = false } = {}) => `
-  <td width="50%" style="padding:6px;vertical-align:top;">
-    <a href="${esc(p.url)}" style="text-decoration:none;display:block;">
-      <img src="${esc(p.image)}" alt="${esc(p.title)}" width="100%" height="160"
-           style="display:block;width:100%;height:160px;object-fit:cover;border-radius:12px;background:#f3f4f6;" />
-      <p style="margin:8px 4px 2px;font-size:13px;font-weight:700;color:${COLOR.ink};line-height:1.35;">${esc(p.title)}</p>
-      <p style="margin:0 4px;font-size:14px;font-weight:900;color:${COLOR.ink};">${money(p.price)}
-        <span style="font-size:11px;font-weight:400;color:${COLOR.muted};"> &nbsp;${showViews && p.views ? `${num(p.views)} views` : esc(p.category)}</span>
-      </p>
-    </a>
-  </td>`;
-
-function grid(items, cardFn) {
-  let html = "";
-  for (let i = 0; i < items.length; i += 2) {
-    html += `<tr>${cardFn(items[i])}${items[i + 1] ? cardFn(items[i + 1]) : `<td width="50%"></td>`}</tr>`;
-  }
-  return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0">${html}</table>`;
-}
 
 function personalBlock(user, stats, month) {
   const name = esc(firstName(user.name) || "there");
@@ -545,20 +444,17 @@ function issueBlock(issue) {
     </td></tr>`;
 }
 
-function communityBlock(c, categories) {
+function communityBlock(c) {
   const cells = [];
   if (c.newListings) cells.push(statCell(num(c.newListings), "new listings"));
   if (c.newMembers)  cells.push(statCell(num(c.newMembers),  "new members"));
   if (c.orders)      cells.push(statCell(num(c.orders),      "orders placed"));
   if (!cells.length && c.chats) cells.push(statCell(num(c.chats), "conversations"));
-  if (!cells.length && !categories.length) return "";
-  const chips = categories.map((cat) =>
-    `<span style="display:inline-block;margin:0 6px 6px 0;padding:6px 12px;border-radius:999px;background:${COLOR.bg};font-size:12px;font-weight:700;color:${COLOR.ink2};">${esc(cat)}</span>`).join("");
+  if (!cells.length) return "";
   return `
     ${sectionTitle("The community this month")}
     <tr><td style="padding:0 18px;">
-      ${cells.length ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>${cells.slice(0, 3).join("")}</tr></table>` : ""}
-      ${chips ? `<p style="margin:10px 6px 0;font-size:12px;color:${COLOR.muted};">Trending categories</p><p style="margin:6px 6px 0;">${chips}</p>` : ""}
+      <table role="presentation" width="100%" cellpadding="0" cellspacing="0"><tr>${cells.slice(0, 3).join("")}</tr></table>
     </td></tr>`;
 }
 
@@ -571,10 +467,10 @@ export function buildSubject(user, stats, month) {
 }
 
 export function buildMonthlyHtml(user, stats, content) {
-  const { month, issue, topMarket, topLoemart, community, categories } = content;
+  const { month, issue, community } = content;
   const unsub = unsubscribeUrl(user.id, CATEGORY);
   const prefs = preferencesUrl(user.id);
-  const preheader = `Your ${month.label} on ${BRAND}: your numbers, the best finds, and what's new.`;
+  const preheader = `Your ${month.label} on ${BRAND}: your numbers and what's new.`;
 
   return `<!DOCTYPE html>
 <html lang="en"><head>
@@ -600,17 +496,7 @@ export function buildMonthlyHtml(user, stats, content) {
 
   ${issueBlock(issue)}
 
-  ${topMarket.length ? `
-  ${sectionTitle(`Best of ${month.label}`, "The most-loved products on Loemart Market")}
-  <tr><td style="padding:0 18px;">${grid(topMarket, productCard)}</td></tr>
-  <tr><td align="center" style="padding:10px 24px 0;">${btn(`${FRONTEND_URL}/browse`, "Browse all products", { solid: false })}</td></tr>` : ""}
-
-  ${topLoemart.length ? `
-  ${sectionTitle("Most viewed listings", `Fresh listings posted in ${month.label} that got the most attention`)}
-  <tr><td style="padding:0 18px;">${grid(topLoemart, (p) => productCard(p, { showViews: true }))}</td></tr>
-  <tr><td align="center" style="padding:10px 24px 0;">${btn(`${FRONTEND_URL}/trending`, "See what's trending", { solid: false })}</td></tr>` : ""}
-
-  ${communityBlock(community, categories)}
+  ${communityBlock(community)}
 
   <!-- REFERRAL NUDGE -->
   <tr><td style="padding:28px 24px 8px;">
@@ -639,7 +525,7 @@ export function buildMonthlyHtml(user, stats, content) {
 }
 
 export function buildMonthlyText(user, stats, content) {
-  const { month, issue, topMarket, community } = content;
+  const { month, issue, community } = content;
   const L = [];
   L.push(`${BRAND} — ${month.label} ${month.year} roundup`, "");
   const fn = firstName(user.name) || "there";
@@ -661,10 +547,6 @@ export function buildMonthlyText(user, stats, content) {
   if (issue && (issue.headline || issue.message)) {
     L.push("", "FROM THE LOEMART TEAM", issue.headline ?? "", issue.message ?? "");
     if (issue.cta_label && issue.cta_url) L.push(`${issue.cta_label}: ${issue.cta_url.startsWith("/") ? FRONTEND_URL + issue.cta_url : issue.cta_url}`);
-  }
-  if (topMarket.length) {
-    L.push("", `BEST OF ${month.label.toUpperCase()}`);
-    for (const p of topMarket) L.push(`  • ${p.title} — ${money(p.price)}  ${p.url}`);
   }
   if (community.newListings || community.newMembers || community.orders) {
     L.push("", "THE COMMUNITY THIS MONTH",
@@ -828,8 +710,7 @@ export async function previewMonthlyCampaign({ month, email } = {}) {
     subject: buildSubject(user, stats, m),
     html: buildMonthlyHtml(user, stats, content),
     content_summary: {
-      top_market: content.topMarket.length, top_loemart: content.topLoemart.length,
-      community: content.community, categories: content.categories, has_issue: Boolean(content.issue?.headline || content.issue?.message),
+      community: content.community, has_issue: Boolean(content.issue?.headline || content.issue?.message),
       note_source: content.issue?.source ?? "default", note_headline: content.issue?.headline ?? null,
     },
   };

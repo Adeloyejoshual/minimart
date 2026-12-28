@@ -198,7 +198,7 @@ export default function MonthlyCampaignAdmin({ api, confirm }) {
         <div className="ph-left">
           <h1>Monthly Roundup</h1>
           <p style={{ margin: "4px 0 0", fontSize: ".8rem", color: "var(--muted)" }}>
-            Personalised "your month on Loemart" email · {stats.schedule || "09:00 on the 1st"} ·
+            Personalised "your month on Loemart" email (message + stats, no products) · {stats.schedule || "09:00 on the 1st"} ·
             {stats.dry_run ? <strong style={{ color: "#b45309" }}> DRY-RUN mode</strong> : " live"}
             {stats.running && <strong style={{ color: "#1d4ed8" }}> · dispatch running…</strong>}
           </p>
@@ -375,7 +375,6 @@ export default function MonthlyCampaignAdmin({ api, confirm }) {
               <p style={{ margin: "0 0 4px", fontSize: ".82rem" }}><strong>Subject:</strong> {preview.subject}</p>
               <p style={{ margin: "0 0 10px", fontSize: ".74rem", color: "var(--muted)" }}>
                 Sample user: {preview.sample_user?.email} ({preview.sample_user?.kind}) ·
-                {" "}{preview.content_summary?.top_market} market products · {preview.content_summary?.top_loemart} listings ·
                 {" "}team note: {preview.content_summary?.note_source === "custom" ? "custom" : "built-in"}
               </p>
               <iframe title="Monthly roundup preview" srcDoc={preview.html}
