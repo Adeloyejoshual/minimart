@@ -12,41 +12,40 @@ export default function TermsHeader() {
           type="button"
           className="terms-header__back-btn"
           onClick={() => navigate(-1)}
-          aria-label="Go back to previous page"
+          aria-label="Go back"
         >
           <span className="terms-header__back-icon" aria-hidden="true">←</span>
           <span>Back</span>
         </button>
 
-        <div className="terms-header__brand" aria-label={`${TERMS_CONFIG.platformName} legal centre`}>
+        <div className="terms-header__brand" aria-label={`${TERMS_CONFIG.platformName} legal page`}>
           <span className="terms-header__brand-mark" aria-hidden="true">L</span>
           <span className="terms-header__brand-copy">
             <strong>{TERMS_CONFIG.platformName}</strong>
-            <small>Legal centre</small>
+            <small>Legal</small>
           </span>
         </div>
 
         <span className="terms-header__badge">
           <span className="terms-header__badge-dot" aria-hidden="true" />
-          Public document
+          Official terms
         </span>
       </div>
 
       <div className="terms-header__hero">
         <div className="terms-header__hero-copy">
-          <p className="terms-header__eyebrow">TERMS OF SERVICE</p>
+          <p className="terms-header__eyebrow">TERMS &amp; CONDITIONS</p>
           <h1 className="terms-header__title">
-            Clear rules for a better marketplace.
+            {TERMS_CONFIG.platformName} terms and conditions
           </h1>
           <p className="terms-header__subtitle">
-            Please take a few minutes to understand how buying, selling, and
-            using {TERMS_CONFIG.platformName} works.
+            Read these simple rules before you use {TERMS_CONFIG.platformName}.
           </p>
         </div>
 
-        <div className="terms-header__meta" aria-label="Document details">
+        <div className="terms-header__meta" aria-label="Terms details">
           <div className="terms-header__meta-item">
-            <span className="terms-header__meta-label">Effective</span>
+            <span className="terms-header__meta-label">Starts</span>
             <strong>{TERMS_CONFIG.effectiveDate}</strong>
           </div>
           <div className="terms-header__meta-item">

@@ -16,7 +16,6 @@ export const TERMS_CONFIG = {
   governingLaw  : "Platform's registered jurisdiction",
 
   // ── UX behavior ─────────────────────────────────────
-  readThreshold        : 95,   // percent scrolled before unlock
   estimatedReadMinutes : 4,
 
   // ── Contact ─────────────────────────────────────────

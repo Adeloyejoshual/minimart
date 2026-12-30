@@ -3,7 +3,6 @@
 // ── Layout components ──
 export { default as TermsHeader   } from "./TermsHeader";
 export { default as TermsFooter   } from "./TermsFooter";
-export { default as ProgressBar   } from "./ProgressBar";
 export { default as WarningCard   } from "./WarningCard";
 export { default as TermsSection  } from "./TermsSection";
 

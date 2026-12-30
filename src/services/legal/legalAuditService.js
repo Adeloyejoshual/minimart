@@ -45,7 +45,7 @@ function buildAuditPayload(eventType, userId, metadata = {}) {
     termsVersion    : TERMS_VERSION,
     occurredAt      : new Date().toISOString(),
     userAgent       : navigator.userAgent,
-    consentMethod   : CONSENT_METHODS.SCROLL_AND_CHECKBOX,
+    consentMethod   : CONSENT_METHODS.VIEW_ONLY,
     platform        : "web",
     ...metadata,
   };

@@ -1,57 +1,72 @@
 // src/components/terms/TermsFooter.jsx
-import { useNavigate }       from "react-router-dom";
-import { isAcceptanceValid } from "../../utils/termsValidation";
+import { useLocation, useNavigate } from "react-router-dom";
+
+function getSafeReturnPath(value) {
+  if (!value || !value.startsWith("/") || value.startsWith("//")) return null;
+  return value;
+}
 
 export default function TermsFooter({
-  hasRead,
   agreed,
   onAgreeChange,
   onAccept,
   isSubmitting,
   submitError,
 }) {
-  const navigate   = useNavigate();
-  const canProceed = isAcceptanceValid({ hasRead, agreed });
+  const navigate = useNavigate();
+  const location = useLocation();
+  const canProceed = agreed === true;
+
+  const continueAfterAccept = () => {
+    const returnTo = getSafeReturnPath(
+      new URLSearchParams(location.search).get("returnTo")
+    );
+
+    if (returnTo) {
+      navigate(returnTo, { replace: true });
+      return;
+    }
+
+    // A Terms page opened in a new tab has no useful history to go back to.
+    // Use the previous page when one exists, otherwise take the user home.
+    if (typeof window !== "undefined" && window.history.length > 1) {
+      navigate(-1);
+      return;
+    }
+
+    navigate("/", { replace: true });
+  };
 
   const handleAccept = () => {
     if (!canProceed || isSubmitting) return;
-    onAccept({ hasRead, onSuccess: () => navigate(-1) });
+    onAccept({ onSuccess: continueAfterAccept });
   };
 
   const buttonLabel = isSubmitting
-    ? "Saving your acceptance..."
+    ? "Saving..."
     : canProceed
-    ? "I Agree — Continue"
-    : !hasRead
-    ? "Please Read All Terms First"
-    : "Please Check the Box Above";
+    ? "I agree and continue"
+    : "Tick the box to continue";
 
   return (
     <footer className="terms-footer">
       <div className="terms-footer__copy">
-        <span className="terms-footer__eyebrow">READY TO CONTINUE?</span>
-        <strong>Make sure the terms work for you.</strong>
-        <p>
-          You can revisit this document any time from the Legal Centre.
-        </p>
+        <span className="terms-footer__eyebrow">NEXT STEP</span>
+        <strong>Read the terms, then continue.</strong>
+        <p>You can read these terms again any time.</p>
       </div>
 
       <div className="terms-footer__actions">
-        <label
-          className={`terms-footer__checkbox-label ${
-            !hasRead ? "terms-footer__checkbox-label--disabled" : ""
-          }`}
-          title={!hasRead ? "Please finish reading before agreeing" : ""}
-        >
+        <label className="terms-footer__checkbox-label">
           <input
             type="checkbox"
             className="terms-footer__checkbox"
             checked={agreed}
-            disabled={!hasRead || isSubmitting}
+            disabled={isSubmitting}
             onChange={(e) => onAgreeChange(e.target.checked)}
-            aria-label="I agree to the Terms and Conditions"
+            aria-label="I agree to these terms"
           />
-          <span>I have read and agree to the Terms and Conditions</span>
+          <span>I have read and agree to these terms</span>
         </label>
 
         <button
@@ -66,8 +81,8 @@ export default function TermsFooter({
           aria-disabled={!canProceed || isSubmitting}
           aria-label={
             canProceed
-              ? "Accept terms and continue"
-              : "Complete reading and accept terms first"
+              ? "Agree to the terms and continue"
+              : "Tick the box to continue"
           }
         >
           {buttonLabel}

@@ -125,11 +125,6 @@
     font-size: 0.69rem;
   }
 
-  .progress-bar {
-    top: 68px;
-    margin-bottom: 15px;
-  }
-
   .terms-content {
     border-radius: 18px;
   }
@@ -204,7 +199,6 @@
   }
 
   .terms-header__bar,
-  .progress-bar,
   .terms-toc,
   .terms-notice,
   .terms-footer,

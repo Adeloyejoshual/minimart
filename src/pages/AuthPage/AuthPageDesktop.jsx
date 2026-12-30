@@ -246,7 +246,7 @@ export default function AuthPageDesktop({ setUser }) {
 
             <p className="ap-terms">
               By continuing you agree to our{" "}
-              <a href="/terms"   target="_blank" rel="noreferrer">Terms of Service</a>
+              <a href="/terms?returnTo=/auth" target="_blank" rel="noreferrer">Terms of Service</a>
               {" "}and{" "}
               <a href="/privacy" target="_blank" rel="noreferrer">Privacy Policy</a>
             </p>

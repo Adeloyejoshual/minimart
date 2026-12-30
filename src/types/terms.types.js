@@ -12,7 +12,7 @@
  *   acceptedAt          : number,    // Unix timestamp (ms)
  *   userAgent           : string,
  *   ipAddress           : string,    // resolved server-side
- *   consentMethod       : string,    // "scroll+checkbox"
+ *   consentMethod       : string,    // "checkbox"
  * }
  *
  * TermsSectionShape:
@@ -31,17 +31,10 @@
  *   minimumAge           : number,
  *   jurisdiction         : string,
  *   governingLaw         : string,
- *   readThreshold        : number,
  *   estimatedReadMinutes : number,
  *   contact              : { support, fraud, legal },
  *   platformName         : string,
  *   platformUrl          : string,
- * }
- *
- * ScrollState:
- * {
- *   scrollProgress : number,   // 0–100
- *   hasRead        : boolean,
  * }
  *
  * AcceptanceState:
@@ -55,7 +48,7 @@
 
 // Consent method identifier — extend if you add new methods
 export const CONSENT_METHODS = {
-  SCROLL_AND_CHECKBOX : "scroll+checkbox",
-  CHECKBOX_ONLY       : "checkbox",
-  API_PREFILLED       : "api-prefilled",
+  VIEW_ONLY      : "view-only",
+  CHECKBOX_ONLY  : "checkbox",
+  API_PREFILLED  : "api-prefilled",
 };

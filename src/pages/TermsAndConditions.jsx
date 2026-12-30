@@ -1,6 +1,5 @@
 // src/pages/TermsAndConditions.jsx
 import { useEffect }          from "react";
-import { useTermsScroll }     from "../hooks/useTermsScroll";
 import { useTermsAcceptance } from "../hooks/useTermsAcceptance";
 import { getEnabledSections } from "../data/legal/termsSections";
 import { logTermsViewed }     from "../services/legal/legalAuditService";
@@ -9,11 +8,9 @@ import { TERMS_CONFIG }       from "../constants/termsConfig";
 import {
   TermsHeader,
   TermsFooter,
-  ProgressBar,
 } from "../components/terms";
 
 import "../styles/terms/base.css";
-import "../styles/terms/progress-bar.css";
 import "../styles/terms/warning-card.css";
 import "../styles/terms/sections.css";
 import "../styles/terms/responsive.css";
@@ -29,25 +26,17 @@ const NAV_SECTIONS = ENABLED_SECTIONS.filter(({ title }) => title);
  *
  * Responsibilities:
  *   - Compose layout and section components
- *   - Wire scroll tracking and acceptance hooks
- *   - Pass props downward — no business logic here
+ *   - Keep the acceptance action simple and explicit
  *   - Log page view for legal audit trail
  */
 export default function TermsAndConditions() {
-  const {
-    contentRef,
-    scrollProgress,
-    hasRead,
-    setHasRead,
-  } = useTermsScroll();
-
   const {
     agreed,
     setAgreed,
     isSubmitting,
     submitError,
     handleAccept,
-  } = useTermsAcceptance({ setHasRead, userId: null });
+  } = useTermsAcceptance({ userId: null });
 
   useEffect(() => {
     logTermsViewed(null);
@@ -62,12 +51,11 @@ export default function TermsAndConditions() {
 
       <div className="terms-container">
         <TermsHeader />
-        <ProgressBar progress={scrollProgress} />
 
         <div className="terms-layout">
           <aside className="terms-toc" aria-label="Terms navigation">
             <div className="terms-toc__inner">
-              <p className="terms-toc__eyebrow">IN THIS DOCUMENT</p>
+              <p className="terms-toc__eyebrow">ON THIS PAGE</p>
               <nav>
                 <ol className="terms-toc__list">
                   {NAV_SECTIONS.map(({ id, title }) => (
@@ -86,10 +74,10 @@ export default function TermsAndConditions() {
             <div className="terms-notice" role="note">
               <span className="terms-notice__icon" aria-hidden="true">i</span>
               <div>
-                <strong>Read before you continue</strong>
+                <strong>Please read these terms</strong>
                 <p>
-                  Scroll through the full document, then confirm that you
-                  understand and agree to these Terms.
+                  Read the rules below, then tick the box when you are ready
+                  to continue.
                 </p>
               </div>
             </div>
@@ -97,23 +85,20 @@ export default function TermsAndConditions() {
             <main
               id="terms-main"
               className="terms-content"
-              ref={contentRef}
               aria-label={`${TERMS_CONFIG.platformName} Terms and Conditions document`}
             >
               <div className="terms-intro">
                 <div className="terms-intro__icon" aria-hidden="true">L</div>
                 <div>
-                  <p className="terms-intro__eyebrow">WELCOME TO {TERMS_CONFIG.platformName.toUpperCase()}</p>
+                  <p className="terms-intro__eyebrow">ABOUT THESE TERMS</p>
                   <p className="terms-intro__copy">
                     {TERMS_CONFIG.platformName} brings buyers and sellers together
-                    across local listings and Market orders. These Terms apply
-                    whenever you browse, buy, sell, message, or otherwise use
-                    our platform.
+                    across local listings and Market orders. These terms apply
+                    when you browse, buy, sell, message, or use our platform.
                   </p>
                   <p className="terms-intro__hint">
-                    Service-specific payment, delivery, return, and refund
-                    information may also appear on an individual listing or
-                    order.
+                    Extra payment, delivery, return, or refund rules may also
+                    appear on a listing or order.
                   </p>
                 </div>
               </div>
@@ -126,7 +111,6 @@ export default function TermsAndConditions() {
         </div>
 
         <TermsFooter
-          hasRead={hasRead}
           agreed={agreed}
           onAgreeChange={setAgreed}
           onAccept={handleAccept}
