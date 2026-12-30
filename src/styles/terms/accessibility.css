@@ -22,8 +22,7 @@
   .terms-content,
   .terms-footer,
   .terms-toc__inner,
-  .terms-notice,
-  .progress-bar {
+  .terms-notice {
     background: Canvas;
     border-color: ButtonText;
     color: CanvasText;
@@ -34,7 +33,6 @@
   .terms-intro__icon,
   .terms-notice__icon,
   .warning-card__icon,
-  .progress-bar__fill,
   .terms-footer__btn--active {
     background: Highlight;
     color: HighlightText;

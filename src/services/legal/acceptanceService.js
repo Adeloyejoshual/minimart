@@ -25,7 +25,7 @@ function buildPayload(userId) {
     acceptedVersion : TERMS_VERSION,
     acceptedAt      : new Date().toISOString(),
     userAgent       : navigator.userAgent,
-    consentMethod   : CONSENT_METHODS.SCROLL_AND_CHECKBOX,
+    consentMethod   : CONSENT_METHODS.CHECKBOX_ONLY,
   };
 }
 

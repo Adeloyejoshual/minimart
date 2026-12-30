@@ -10,6 +10,12 @@ import { useState } from "react";
 export default function TermsCheckbox({ checked, onChange }) {
   const [touched, setTouched] = useState(false);
   const showError = touched && !checked;
+  const returnTo = typeof window !== "undefined"
+    ? `${window.location.pathname}${window.location.search}`
+    : "";
+  const termsHref = returnTo
+    ? `/terms?returnTo=${encodeURIComponent(returnTo)}`
+    : "/terms";
 
   const handleChange = (e) => {
     setTouched(true);
@@ -52,14 +58,14 @@ export default function TermsCheckbox({ checked, onChange }) {
         <span className="terms-text">
           I agree to the{" "}
           <a
-            href="/terms"
+            href={termsHref}
             target="_blank"
             rel="noopener noreferrer"
             onClick={(e) => e.stopPropagation()}
           >
-            Terms &amp; Conditions
+            Terms and Conditions
           </a>{" "}
-          and{" "}
+          and the{" "}
           <a
             href="/privacy"
             target="_blank"
@@ -68,8 +74,7 @@ export default function TermsCheckbox({ checked, onChange }) {
           >
             Privacy Policy
           </a>
-          . I confirm this listing is accurate and does not violate
-          any marketplace rules.
+          . This listing is accurate and follows the marketplace rules.
         </span>
       </label>
 
@@ -88,7 +93,7 @@ export default function TermsCheckbox({ checked, onChange }) {
             <line x1="12" y1="8"  x2="12"    y2="12" />
             <line x1="12" y1="16" x2="12.01" y2="16" />
           </svg>
-          You must accept the Terms &amp; Conditions to continue.
+          Please agree to the terms to continue.
         </p>
       )}
     </>
