@@ -21,12 +21,12 @@ export const TERMS_CONFIG = {
 
   // ── Contact ─────────────────────────────────────────
   contact: {
-    support : "support@minimart.com",
-    fraud   : "report@minimart.com",
-    legal   : "legal@minimart.com",
+    support : "support@loemart.com",
+    fraud   : "report@loemart.com",
+    legal   : "legal@loemart.com",
   },
 
   // ── Platform identity ────────────────────────────────
-  platformName : "MiniMart",
-  platformUrl  : "https://minimart.com",
+  platformName : "Loemart",
+  platformUrl  : "https://loemart.com",
 };

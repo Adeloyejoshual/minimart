@@ -7,29 +7,58 @@ export default function TermsHeader() {
 
   return (
     <header className="terms-header">
-      <button
-        className="terms-header__back-btn"
-        onClick={() => navigate(-1)}
-        aria-label="Go back to previous page"
-      >
-        Back
-      </button>
+      <div className="terms-header__bar">
+        <button
+          type="button"
+          className="terms-header__back-btn"
+          onClick={() => navigate(-1)}
+          aria-label="Go back to previous page"
+        >
+          <span className="terms-header__back-icon" aria-hidden="true">←</span>
+          <span>Back</span>
+        </button>
 
-      <h1 className="terms-header__title">
-        Terms of Use and Posting Rules
-      </h1>
+        <div className="terms-header__brand" aria-label={`${TERMS_CONFIG.platformName} legal centre`}>
+          <span className="terms-header__brand-mark" aria-hidden="true">L</span>
+          <span className="terms-header__brand-copy">
+            <strong>{TERMS_CONFIG.platformName}</strong>
+            <small>Legal centre</small>
+          </span>
+        </div>
 
-      <p className="terms-header__jurisdiction">
-        Applicable Worldwide — All Users
-      </p>
+        <span className="terms-header__badge">
+          <span className="terms-header__badge-dot" aria-hidden="true" />
+          Public document
+        </span>
+      </div>
 
-      <p className="terms-header__reading-time">
-        Estimated reading time: {TERMS_CONFIG.estimatedReadMinutes} minutes
-      </p>
+      <div className="terms-header__hero">
+        <div className="terms-header__hero-copy">
+          <p className="terms-header__eyebrow">TERMS OF SERVICE</p>
+          <h1 className="terms-header__title">
+            Clear rules for a better marketplace.
+          </h1>
+          <p className="terms-header__subtitle">
+            Please take a few minutes to understand how buying, selling, and
+            using {TERMS_CONFIG.platformName} works.
+          </p>
+        </div>
 
-      <p className="terms-header__effective">
-        Effective Date: {TERMS_CONFIG.effectiveDate}
-      </p>
+        <div className="terms-header__meta" aria-label="Document details">
+          <div className="terms-header__meta-item">
+            <span className="terms-header__meta-label">Effective</span>
+            <strong>{TERMS_CONFIG.effectiveDate}</strong>
+          </div>
+          <div className="terms-header__meta-item">
+            <span className="terms-header__meta-label">Read time</span>
+            <strong>{TERMS_CONFIG.estimatedReadMinutes} min</strong>
+          </div>
+          <div className="terms-header__meta-item">
+            <span className="terms-header__meta-label">Version</span>
+            <strong>{TERMS_CONFIG.version}</strong>
+          </div>
+        </div>
+      </div>
     </header>
   );
 }

@@ -1,48 +1,63 @@
-/* src/styles/terms/accessibility.css ──────────────────────── */
+/* src/styles/terms/accessibility.css */
 
-/* ── Focus States ───────────────────────────────────────────── */
-
-.terms-footer__checkbox:focus-visible {
-  outline: 2px solid #111827;
-  outline-offset: 2px;
+.terms-header__back-btn:focus-visible,
+.terms-toc__link:focus-visible,
+.terms-section__anchor:focus-visible,
+.terms-footer__checkbox:focus-visible,
+.terms-footer__btn:focus-visible,
+.terms-section__body a:focus-visible {
+  outline: 3px solid rgba(249, 115, 22, 0.42);
+  outline-offset: 3px;
 }
 
-/* ── High Contrast ──────────────────────────────────────────── */
+.terms-header__back-btn:focus:not(:focus-visible),
+.terms-footer__btn:focus:not(:focus-visible) {
+  outline: none;
+}
 
 @media (forced-colors: active) {
+  .terms-page-shell,
+  .terms-header__bar,
+  .terms-header__meta,
+  .terms-content,
+  .terms-footer,
+  .terms-toc__inner,
+  .terms-notice,
+  .progress-bar {
+    background: Canvas;
+    border-color: ButtonText;
+    color: CanvasText;
+    box-shadow: none;
+  }
 
-  .progress-bar__fill {
+  .terms-header__brand-mark,
+  .terms-intro__icon,
+  .terms-notice__icon,
+  .warning-card__icon,
+  .progress-bar__fill,
+  .terms-footer__btn--active {
     background: Highlight;
+    color: HighlightText;
+  }
+
+  .terms-header__back-btn,
+  .terms-toc__link,
+  .terms-footer__checkbox-label {
+    border-color: ButtonText;
+    color: ButtonText;
+  }
+
+  .terms-footer__btn--disabled {
+    background: ButtonFace;
+    border-color: GrayText;
+    color: GrayText;
   }
 
   .warning-card--warning,
   .warning-card--success,
   .warning-card--info {
+    background: Canvas;
     border-color: ButtonText;
-    color: ButtonText;
-    background: ButtonFace;
-  }
-
-  .terms-footer__btn--active {
-    background: Highlight;
-    color: HighlightText;
-    border-color: ButtonText;
-  }
-
-  .terms-footer__btn--disabled {
-    background: ButtonFace;
-    color: GrayText;
-    border-color: GrayText;
-  }
-
-  .back-btn {
-    border-color: ButtonText;
-    color: ButtonText;
-  }
-
-  .terms-notice {
-    border-color: ButtonText;
-    color: ButtonText;
-    background: ButtonFace;
+    color: CanvasText;
   }
 }

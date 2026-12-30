@@ -5,7 +5,7 @@ export default function ListingGuidelines() {
   return (
     <TermsSection id="listing-guidelines" title="4. Listing and Photo Guidelines">
       <p>
-        All listings on MiniMart must be honest, accurate, and compliant
+        All listings on Loemart must be honest, accurate, and compliant
         with these guidelines. Listings that violate these rules will be
         removed without notice.
       </p>

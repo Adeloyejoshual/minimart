@@ -3,10 +3,10 @@ import TermsSection from "../TermsSection";
 
 export default function LiabilitySection() {
   return (
-    <TermsSection id="liability" title="12. Limitation of Liability">
+    <TermsSection id="liability" title="9. Limitation of Liability">
       <p>
         To the maximum extent permitted by applicable law,{" "}
-        <strong>MiniMart, its directors, employees, and agents</strong>{" "}
+        <strong>Loemart, its directors, employees, and agents</strong>{" "}
         shall not be liable for:
       </p>
       <ul>

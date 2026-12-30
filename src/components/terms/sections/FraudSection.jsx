@@ -6,9 +6,10 @@ export default function FraudSection() {
   return (
     <TermsSection id="fraud" title="7. Fraud Reporting and Law Enforcement">
       <p>
-        MiniMart takes fraud and criminal misuse of the platform
-        seriously. If you encounter a scammer, fraudulent listing, or
-        suspicious user on MiniMart, please take the following steps:
+        {TERMS_CONFIG.platformName} takes fraud and criminal misuse of the
+        platform seriously. If you encounter a scammer, fraudulent listing,
+        or suspicious user on {TERMS_CONFIG.platformName}, please take the
+        following steps:
       </p>
       <ul>
         <li>
@@ -23,20 +24,19 @@ export default function FraudSection() {
           with as much detail as possible.
         </li>
         <li>
-          MiniMart may cooperate with law enforcement agencies and
-          regulatory authorities where legally required or where we
-          determine cooperation is in the public interest.
+          {TERMS_CONFIG.platformName} may cooperate with law enforcement
+          agencies and regulatory authorities where legally required or where
+          we determine cooperation is in the public interest.
         </li>
         <li>
-          We reserve the right to preserve and disclose user data
-          including IP addresses, device identifiers, phone numbers,
-          and listing history to authorities upon receipt of a valid
-          legal order.
+          We reserve the right to preserve and disclose user data including IP
+          addresses, device identifiers, phone numbers, and listing history to
+          authorities upon receipt of a valid legal order.
         </li>
         <li>
-          Submitting false or malicious fraud reports against other
-          users is itself a violation of these Terms and may result in
-          suspension of your account.
+          Submitting false or malicious fraud reports against other users is
+          itself a violation of these Terms and may result in suspension of
+          your account.
         </li>
       </ul>
     </TermsSection>

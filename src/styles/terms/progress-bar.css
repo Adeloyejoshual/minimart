@@ -1,34 +1,60 @@
-/* src/styles/terms/progress-bar.css
-   Minimal bar consistent with the base design system.
-──────────────────────────────────────────────────── */
+/* src/styles/terms/progress-bar.css */
 
 .progress-bar {
   position: sticky;
-  top: 57px;       /* clears the sticky header height */
-  z-index: 15;
-  background: #fff;
-  padding: 8px 0 6px;
-  border-bottom: 1px solid #f3f4f6;
+  top: 78px;
+  z-index: 20;
+  margin: 0 0 22px;
+  padding: 11px 14px 12px;
+  border: 1px solid rgba(231, 222, 213, 0.95);
+  border-radius: 14px;
+  background: rgba(255, 253, 250, 0.91);
+  box-shadow: 0 8px 24px rgba(57, 37, 20, 0.06);
+  backdrop-filter: blur(16px);
+}
+
+.progress-bar__topline {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 12px;
+  margin-bottom: 8px;
+}
+
+.progress-bar__title {
+  color: #716b65;
+  font-size: 0.69rem;
+  font-weight: 800;
+  letter-spacing: 0.02em;
+}
+
+.progress-bar__label {
+  color: #c2410c;
+  font-size: 0.72rem;
+  font-weight: 900;
 }
 
 .progress-bar__track {
-  height: 3px;
-  background: #f3f4f6;
-  border-radius: 2px;
+  height: 6px;
   overflow: hidden;
-  margin-bottom: 5px;
+  border-radius: 999px;
+  background: #f1ece7;
 }
 
 .progress-bar__fill {
   height: 100%;
-  border-radius: 2px;
-  background: #111827;
-  transition: width 0.25s ease;
+  min-width: 0;
+  border-radius: inherit;
+  background: linear-gradient(90deg, #fb923c, #f97316, #ea580c);
+  box-shadow: 0 0 12px rgba(249, 115, 22, 0.30);
+  transition: width 0.28s ease;
 }
 
-.progress-bar__label {
-  display: block;
-  font-size: 0.75rem;
-  color: #9ca3af;
-  text-align: right;
+.progress-bar--done .progress-bar__fill {
+  background: linear-gradient(90deg, #4ade80, #16a34a);
+  box-shadow: 0 0 12px rgba(22, 163, 74, 0.25);
+}
+
+.progress-bar--done .progress-bar__label {
+  color: #15803d;
 }

@@ -1,39 +1,42 @@
 // src/components/terms/sections/PaymentsSection.jsx
 import TermsSection from "../TermsSection";
 import WarningCard  from "../WarningCard";
+import { TERMS_CONFIG } from "../../../constants/termsConfig";
 
 export default function PaymentsSection() {
   return (
     <TermsSection id="payments" title="2. Payment and Transactions">
-
       <WarningCard variant="warning">
-        <strong>Important:</strong> MiniMart is not a payment platform.
-        We do not process, hold, escrow, or guarantee any payments
-        between users.
+        <strong>Important:</strong> {TERMS_CONFIG.platformName} may provide
+        different payment experiences depending on the service you use.
+        Review the payment instructions shown at checkout or on the listing.
+        We do not guarantee every transaction between users.
       </WarningCard>
 
       <ul>
         <li>
-          <strong>Do not pay in advance</strong> — never send money for
-          delivery fees, commitment fees, reservation fees, or any
-          upfront cost before physically inspecting the item.
+          <strong>Stay alert before paying</strong> — never send money for
+          delivery fees, commitment fees, reservation fees, or any unexpected
+          upfront cost outside the official instructions for your order.
         </li>
         <li>
-          Payments should be made via bank transfer or cash only after
-          you have inspected the item in person and are satisfied with
-          its condition.
+          For direct user-to-user listings, inspect the item and confirm the
+          seller and payment details before transferring funds or handing over
+          cash.
         </li>
         <li>
-          MiniMart is not responsible for any financial loss resulting
-          from transactions between users.
+          {TERMS_CONFIG.platformName} is not responsible for financial loss
+          resulting from direct transactions between users.
         </li>
         <li>
-          We do not offer buyer protection, escrow services, or payment
-          guarantees of any kind.
+          Market orders may have separate checkout, delivery, return, refund,
+          and payment-provider rules. Follow the instructions shown for that
+          order and keep your payment confirmation.
         </li>
         <li>
-          Any payment dispute is solely between the buyer and the seller.
-          MiniMart has no obligation to intervene or mediate.
+          For direct user-to-user transactions, payment disputes are primarily
+          between the buyer and seller. For Market orders, use the support and
+          return instructions provided with the order.
         </li>
       </ul>
     </TermsSection>

@@ -4,7 +4,7 @@ import { TERMS_CONFIG } from "../../../constants/termsConfig";
 
 export default function ElectronicAcceptance() {
   return (
-    <TermsSection id="electronic" title="13. Electronic Acceptance">
+    <TermsSection id="electronic-acceptance" title="10. Electronic Acceptance">
       <p>
         By <strong>creating an account, posting an ad, or using{" "}
         {TERMS_CONFIG.platformName}</strong>, you acknowledge that you have:

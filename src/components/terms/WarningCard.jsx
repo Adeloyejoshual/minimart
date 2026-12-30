@@ -14,12 +14,19 @@ export default function WarningCard({ children, variant = "warning" }) {
     info    : "warning-card--info",
   }[variant] ?? "warning-card--warning";
 
+  const icon = {
+    warning : "!",
+    success : "✓",
+    info    : "i",
+  }[variant] ?? "!";
+
   return (
     <div
       className={`warning-card ${variantClass}`}
       role="note"
     >
-      {children}
+      <span className="warning-card__icon" aria-hidden="true">{icon}</span>
+      <div className="warning-card__content">{children}</div>
     </div>
   );
 }
