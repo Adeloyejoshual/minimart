@@ -15,12 +15,21 @@ export default function TermsSection({ id, title, children }) {
       className="terms-section"
       aria-labelledby={`section-${id}`}
     >
-      <h3
-        id={`section-${id}`}
-        className="terms-section__heading"
-      >
-        {title}
-      </h3>
+      <div className="terms-section__heading-row">
+        <h3
+          id={`section-${id}`}
+          className="terms-section__heading"
+        >
+          {title}
+        </h3>
+        <a
+          className="terms-section__anchor"
+          href={`#section-${id}`}
+          aria-label={`Link to ${title}`}
+        >
+          #
+        </a>
+      </div>
       <div className="terms-section__body">
         {children}
       </div>

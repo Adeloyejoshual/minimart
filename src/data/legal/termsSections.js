@@ -90,7 +90,7 @@ export const TERMS_SECTIONS = [
   },
   {
     id        : "jurisdiction",
-    title     : "11. Governing Law and Jurisdiction",
+    title     : "11. Governing Law & Jurisdiction",
     component : JurisdictionSection,
     required  : true,
     enabled   : true,

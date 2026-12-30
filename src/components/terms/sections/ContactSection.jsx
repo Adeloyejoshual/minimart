@@ -7,7 +7,7 @@ export default function ContactSection() {
     <TermsSection id="contact" title="13. Contact Us">
       <p>
         If you have any questions, concerns, or requests regarding these
-        Terms and Conditions or your use of MiniMart, please contact us
+        Terms and Conditions or your use of Loemart, please contact us
         through one of the following channels:
       </p>
       <ul>

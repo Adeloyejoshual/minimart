@@ -6,7 +6,7 @@ export default function ProhibitedItems() {
     <TermsSection id="prohibited-items" title="3. Prohibited Items">
       <p>
         The following items are strictly banned from being listed on
-        MiniMart. Listings containing prohibited items will be removed
+        Loemart. Listings containing prohibited items will be removed
         immediately and may result in permanent account suspension.
       </p>
 

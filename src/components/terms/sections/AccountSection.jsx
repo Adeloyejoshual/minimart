@@ -5,8 +5,8 @@ export default function AccountSection() {
   return (
     <TermsSection id="account" title="8. Account Suspension and Removal">
       <p>
-        MiniMart reserves the right to remove listings, suspend
-        accounts, or permanently ban users at our sole discretion.
+        Loemart reserves the right to remove listings, suspend accounts, or
+        permanently ban users at our sole discretion.
         Actions that may result in suspension or removal include but
         are not limited to:
       </p>
@@ -39,7 +39,7 @@ export default function AccountSection() {
         escalation to law enforcement or legal action.
       </p>
       <p>
-        MiniMart is not obligated to provide prior notice before
+        Loemart is not obligated to provide prior notice before
         removing a listing or suspending an account. We are also not
         obligated to provide a reason for removal in all cases.
       </p>
